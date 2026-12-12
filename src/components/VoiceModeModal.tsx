@@ -41,6 +41,7 @@ interface VoiceModeModalProps {
   onSendAudioToChat?: (audioUrl: string, transcriptText?: string, title?: string) => void;
   voiceName: string;
   soundEffects: boolean;
+  autoScroll?: boolean;
 }
 
 const SAMPLE_SENTENCES = [
@@ -56,6 +57,7 @@ export const VoiceModeModal: React.FC<VoiceModeModalProps> = ({
   onSendVoiceQuery,
   voiceName,
   soundEffects,
+  autoScroll = true,
 }) => {
   // 2 Clean Modes: Live Voice Chat & 8 Voice Personas (Voice recorder fully removed)
   const [activeMode, setActiveMode] = useState<'live-mic' | 'sentence-reader'>('live-mic');
@@ -76,6 +78,15 @@ export const VoiceModeModal: React.FC<VoiceModeModalProps> = ({
 
   const recognitionRef = useRef<any>(null);
   const transcriptRef = useRef<string>('');
+  const responseBoxRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (!autoScroll || !lastResponse) return;
+    const t = setTimeout(() => {
+      responseBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 80);
+    return () => clearTimeout(t);
+  }, [lastResponse, autoScroll]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -412,7 +423,10 @@ export const VoiceModeModal: React.FC<VoiceModeModalProps> = ({
                   </p>
                 )}
                 {lastResponse && (
-                  <p className="text-xs sm:text-sm text-cyan-200 bg-slate-900/80 border border-slate-800 rounded-xl p-3 mt-2 leading-relaxed text-left">
+                  <p
+                    ref={responseBoxRef}
+                    className="text-xs sm:text-sm text-cyan-200 bg-slate-900/80 border border-slate-800 rounded-xl p-3 mt-2 leading-relaxed text-left"
+                  >
                     {lastResponse}
                   </p>
                 )}

@@ -81,124 +81,208 @@ export function parseDeckFromText(text: string, originalPrompt?: string): Presen
 }
 
 /**
- * Creates a high-craft, topic-specific 6-slide PresentationDeck with varied sentence types & metrics
+ * Creates a high-craft, topic-specific PresentationDeck (3 to 50 distinct slides)
  */
 export function generateStructuredDeck(rawTopic: string, requestedSlides = 6): PresentationDeck {
   const cleanTopic = rawTopic
-    .replace(/^(create|generate|make|build|give me|write|prepare)\s+(a\s+)?(\d+\s*slide\s*)?(ppt|powerpoint|presentation|slides|slide deck)\s+(on|about|for|of)?\s*/i, '')
+    .replace(/^(create|generate|make|gendrate|build|give me|write|prepare|design)\s+(a\s+)?(\d+\s*slides?\s*)?(ppt|powerpoint|presentation|slides|slide deck)\s+(on|about|for|of)?\s*/i, '')
     .replace(/["']/g, '')
     .trim() || 'Modern Strategic Innovation';
   const titleTopic = cleanTopic.charAt(0).toUpperCase() + cleanTopic.slice(1);
+  const targetCount = Math.min(Math.max(Math.round(Number(requestedSlides) || 6), 3), 50);
 
-  const slides: SlideItem[] = [
-    {
-      id: 's1_' + Date.now(),
-      layout: 'title',
-      badge: '01 / OVERVIEW & VISION',
-      title: `${titleTopic}: Core Overview & Vision`,
-      subtitle: `Exploring the key principles, real-world impact, and future direction of ${titleTopic}.`,
-      customSentences: [
-        `Why is ${titleTopic} transforming modern standards and reshaping how people understand the field today?`,
-        `A structured deep dive into the foundations, innovations, and practical applications of ${titleTopic}.`,
-      ],
-      presenterNotes: `Open with an engaging introduction to ${titleTopic} and outline what the audience will learn.`,
-    },
-    {
-      id: 's2_' + Date.now(),
-      layout: 'split',
-      badge: '02 / CHALLENGES VS. ADVANCES',
-      title: `${titleTopic}: Traditional Limits vs. Modern Breakthroughs`,
-      subtitle: `How recent innovations in ${titleTopic} overcome historical limitations.`,
-      leftColumn: {
-        title: 'Historical Challenges',
-        points: [
-          `Earlier approaches to ${titleTopic} faced high cost and resource constraints`,
-          `Limited scalability and slower adoption across mainstream regions`,
-          `Fragmented methods with inconsistent efficiency and reliability`,
-        ],
-      },
-      rightColumn: {
-        title: 'Modern Advancements',
-        points: [
-          `Breakthrough techniques making ${titleTopic} faster, cleaner, and more accessible`,
-          `Data-driven precision improving real-world performance and sustainability`,
-          `Seamless integration with modern workflows and global infrastructure`,
-        ],
-      },
-      presenterNotes: `Compare older methods in ${titleTopic} with the major breakthroughs achieved today.`,
-    },
-    {
-      id: 's3_' + Date.now(),
-      layout: 'metrics',
-      badge: '03 / KEY BENCHMARKS',
-      title: `${titleTopic}: Measurable Impact & Growth`,
-      subtitle: `Key indicators highlighting global adoption and efficiency in ${titleTopic}.`,
-      metrics: [
-        { label: 'Efficiency Improvement', value: '+240%', subtext: `Modern ${titleTopic} systems` },
-        { label: 'Global Adoption', value: '85%+', subtext: 'Rapidly expanding footprint' },
-        { label: 'Reliability Rate', value: '99.5%', subtext: 'Consistent quality standards' },
-      ],
-      customSentences: [
-        `Sustained investment and research continue to accelerate practical results across ${titleTopic}.`,
-      ],
-      presenterNotes: `Walk through the quantitative impact and adoption milestones of ${titleTopic}.`,
-    },
-    {
-      id: 's4_' + Date.now(),
-      layout: 'bullets',
-      badge: '04 / CORE PILLARS',
-      title: `Key Pillars & Real-World Applications of ${titleTopic}`,
-      subtitle: `Essential mechanisms powering progress and practical outcomes in ${titleTopic}.`,
-      bullets: [
-        `Foundational Principles: The core science and methodology behind ${titleTopic}.`,
-        `Practical Applications: How ${titleTopic} solves real-world challenges across industries and daily life.`,
-        `Innovation & Tooling: Emerging research unlocking greater speed, sustainability, and accuracy.`,
-        `Global Standards: Best practices ensuring safe, ethical, and scalable deployment.`,
-      ],
-      presenterNotes: `Explain each pillar clearly with real-world examples tailored to ${titleTopic}.`,
-    },
-    {
-      id: 's5_' + Date.now(),
-      layout: 'split',
-      badge: '05 / FUTURE ROADMAP',
-      title: `Implementation Strategy & Next Horizon for ${titleTopic}`,
-      subtitle: `A phased roadmap from foundational adoption to future-ready scale.`,
-      leftColumn: {
-        title: 'Near-Term Priorities',
-        points: [
-          `Strengthen core literacy and foundational readiness in ${titleTopic}`,
-          `Deploy pilot initiatives to validate measurable real-world gains`,
-        ],
-      },
-      rightColumn: {
-        title: 'Long-Term Vision',
-        points: [
-          `Scale sustainable practices and resilient systems globally`,
-          `Unlock next-generation breakthroughs through continuous research`,
-        ],
-      },
-      presenterNotes: `Outline practical short-term steps alongside the long-term vision for ${titleTopic}.`,
-    },
-    {
-      id: 's6_' + Date.now(),
-      layout: 'conclusion',
-      badge: '06 / KEY TAKEAWAYS',
-      title: `The Future of ${titleTopic}`,
-      subtitle: `Turning knowledge into meaningful action and lasting progress.`,
-      customSentences: [
-        `What opportunities emerge when we apply the full potential of ${titleTopic} today?`,
-        `Continue exploring, innovating, and applying these principles for impactful results!`,
-      ],
-      bullets: [
-        `${titleTopic} is rapidly evolving with strong real-world momentum`,
-        `Combining strong fundamentals with modern innovation yields the best outcomes`,
-        `Start applying key insights today and welcome audience questions`,
-      ],
-      presenterNotes: `Summarize the presentation clearly and invite audience questions on ${titleTopic}.`,
-    },
+  const chapterThemes = [
+    'Executive Overview & Vision',
+    'Problem Landscape & Opportunity',
+    'Historical Context & Evolution',
+    'Foundational Principles & Core Concepts',
+    'Key Benchmarks & Measurable Impact',
+    'System Architecture & Core Mechanics',
+    'Traditional Limits vs. Modern Breakthroughs',
+    'Essential Taxonomy & Terminology',
+    'Stakeholder Roles & Value Chain',
+    'Global Market & Adoption Drivers',
+    'Real-World Industry Applications',
+    'Applied Case Study & Results',
+    'Guiding Philosophy & Strategic Lens',
+    'Operational Workflow & Lifecycle',
+    'Data Infrastructure & Reliability',
+    'Cost-Benefit & ROI Evaluation',
+    'Competitive Benchmark Comparison',
+    'Implementation Obstacles & Safeguards',
+    'Pilot Program Launch Blueprint',
+    'Scaling From Pilot to Enterprise Scale',
+    'Resource Allocation & Capital Planning',
+    'Quality Standards & Verification',
+    'Risk Management & Resilience',
+    'Policy, Ethics & Compliance Guardrails',
+    'Security & Privacy Foundations',
+    'User & Customer Experience Impact',
+    'Workforce Readiness & Capability Building',
+    'Leadership & Change Management',
+    'Partner & Ecosystem Collaboration',
+    'Automation & Productivity Gains',
+    'Regional & Cross-Market Perspectives',
+    'Cross-Disciplinary Connections',
+    'Sustainability & Environmental Impact',
+    'Research Breakthroughs & Emerging IP',
+    'Decision Frameworks & Trade-Offs',
+    'Telemetry, Feedback & Iteration Loops',
+    'Capital Markets & Investment Trends',
+    'Modernization & Technical Agility',
+    'Strategic Alliances & Network Effects',
+    'Standardization & Interoperability',
+    'Operational Continuity & Governance',
+    'Short-Term 90-Day Action Plan',
+    'Mid-Term 12-Month Growth Horizon',
+    'Long-Term 5-Year Transformation Outlook',
+    'Open Questions & Future Frontiers',
+    'Executive Readiness Checklist',
+    'Key Success Metrics & Scorecards',
+    'Communication & Alignment Strategy',
+    'Executive Summary & Priorities',
+    'Conclusion & Call to Action',
   ];
 
-  const finalSlides = requestedSlides >= 3 && requestedSlides < slides.length ? slides.slice(0, requestedSlides) : slides;
+  const layoutOrder: Array<'bullets' | 'split' | 'metrics' | 'quote'> = ['bullets', 'split', 'metrics', 'quote'];
+
+  const finalSlides: SlideItem[] = Array.from({ length: targetCount }, (_, idx) => {
+    const slideNum = idx + 1;
+    const isFirst = idx === 0;
+    const isLast = idx === targetCount - 1 && targetCount > 2;
+    const themeLabel = chapterThemes[idx % chapterThemes.length];
+    const badge = `${String(slideNum).padStart(2, '0')} / ${themeLabel.split(' ')[0].toUpperCase()}`;
+
+    if (isFirst) {
+      return {
+        id: `s1_${Date.now()}`,
+        layout: 'title',
+        badge: '01 / OVERVIEW & VISION',
+        title: `${titleTopic}: Core Overview & Vision`,
+        subtitle: `A ${targetCount}-slide deep dive exploring the principles, real-world impact, and future trajectory of ${titleTopic}.`,
+        bullets: [
+          `Foundational Scope: Core drivers and mechanisms shaping ${titleTopic} today.`,
+          `Real-World Value: Measurable benchmarks, case studies, and practical adoption.`,
+          `Strategic Roadmap: Near-term execution milestones and 5-year outlook.`,
+        ],
+        customSentences: [
+          `Why is ${titleTopic} transforming modern standards and reshaping outcomes across industries today?`,
+          `Structured executive walkthrough across ${targetCount} dedicated slides on ${titleTopic}.`,
+        ],
+        presenterNotes: `Open with an engaging introduction to ${titleTopic} and preview this ${targetCount}-slide presentation.`,
+      };
+    }
+
+    if (isLast) {
+      return {
+        id: `s${slideNum}_${Date.now()}`,
+        layout: 'conclusion',
+        badge: `${String(slideNum).padStart(2, '0')} / ACTION PLAN`,
+        title: `${titleTopic}: Key Takeaways & Action Plan`,
+        subtitle: `Turning ${targetCount} slides of insight into measurable momentum and next steps.`,
+        bullets: [
+          `Anchor Strategy: Ground decisions in the core mechanics and benchmarks of ${titleTopic}.`,
+          `Execute Immediately: Launch a high-value pilot with clear success metrics this quarter.`,
+          `Scale & Govern: Pair continuous iteration with strong quality, ethics, and resilience standards.`,
+          `Open Discussion: Align stakeholders on next steps and welcome audience Q&A.`,
+        ],
+        customSentences: [
+          `Lasting progress in ${titleTopic} combines strong fundamentals with disciplined real-world execution.`,
+        ],
+        presenterNotes: `Summarize the ${targetCount}-slide journey on ${titleTopic} clearly and invite audience questions.`,
+      };
+    }
+
+    const cycleLayout = layoutOrder[idx % layoutOrder.length];
+
+    if (cycleLayout === 'split') {
+      return {
+        id: `s${slideNum}_${Date.now()}`,
+        layout: 'split',
+        badge,
+        title: `${titleTopic}: ${themeLabel}`,
+        subtitle: `Comparing legacy constraints with modern best practices for ${themeLabel.toLowerCase()}.`,
+        leftColumn: {
+          title: 'Key Challenges & Constraints',
+          points: [
+            `Fragmented workflows and inconsistent visibility around ${themeLabel.toLowerCase()}`,
+            `Resource bottlenecks slowing real-world ${titleTopic} execution`,
+            `Higher error rates when relying on legacy unverified methods`,
+          ],
+        },
+        rightColumn: {
+          title: 'Modern Strategic Advances',
+          points: [
+            `Structured ${titleTopic} frameworks improving clarity and repeatability`,
+            `Evidence-based benchmarks enabling faster, higher-confidence decisions`,
+            `Scalable collaboration sustaining long-term ${themeLabel.toLowerCase()}`,
+          ],
+        },
+        customSentences: [
+          `Transitioning from reactive fixes to systematic ${themeLabel.toLowerCase()} unlocks compounding gains in ${titleTopic}.`,
+        ],
+        presenterNotes: `Compare traditional limitations with modern breakthroughs for ${themeLabel} in ${titleTopic}.`,
+      };
+    }
+
+    if (cycleLayout === 'metrics') {
+      return {
+        id: `s${slideNum}_${Date.now()}`,
+        layout: 'metrics',
+        badge,
+        title: `${titleTopic}: ${themeLabel}`,
+        subtitle: `Quantitative focus dimensions and benchmark readiness for ${themeLabel.toLowerCase()}.`,
+        metrics: [
+          { label: 'Efficiency Gain', value: `+${140 + (idx % 6) * 20}%`, subtext: `${themeLabel} optimization` },
+          { label: 'Adoption Velocity', value: `${72 + (idx % 5) * 5}%`, subtext: `Active ${titleTopic} growth` },
+          { label: 'Reliability Target', value: '99.4%', subtext: 'Verified operational baseline' },
+        ],
+        bullets: [
+          `Benchmark Tracking: Measure ${themeLabel.toLowerCase()} continuously against clear quantitative thresholds.`,
+          `Outcome Focus: Translate metric improvements directly into stakeholder value across ${titleTopic}.`,
+        ],
+        customSentences: [
+          `Consistent measurement turns ${themeLabel.toLowerCase()} into a repeatable growth lever for ${titleTopic}.`,
+        ],
+        presenterNotes: `Highlight the core quantitative benchmarks driving ${themeLabel} across ${titleTopic}.`,
+      };
+    }
+
+    if (cycleLayout === 'quote') {
+      return {
+        id: `s${slideNum}_${Date.now()}`,
+        layout: 'quote',
+        badge,
+        title: `${titleTopic} — ${themeLabel}`,
+        subtitle: `Guiding strategic perspective on ${themeLabel.toLowerCase()}.`,
+        quoteText: `Excellence in ${titleTopic} emerges when ${themeLabel.toLowerCase()} is treated as a disciplined, evidence-driven craft.`,
+        quoteAuthor: `${titleTopic} Executive Perspective`,
+        bullets: [
+          `Core Lesson: Align teams early around shared standards for ${themeLabel.toLowerCase()}.`,
+          `Practical Habit: Pair bold vision with rapid real-world feedback loops.`,
+        ],
+        presenterNotes: `Pause on this insight about ${themeLabel} to reinforce key themes in ${titleTopic}.`,
+      };
+    }
+
+    return {
+      id: `s${slideNum}_${Date.now()}`,
+      layout: 'bullets',
+      badge,
+      title: `${titleTopic}: ${themeLabel}`,
+      subtitle: `Essential principles, practical mechanisms, and strategic takeaways for ${themeLabel.toLowerCase()}.`,
+      bullets: [
+        `Core Mechanism: How ${themeLabel.toLowerCase()} shapes real-world performance across ${titleTopic}.`,
+        `Practical Application: Proven methods teams use to turn ${themeLabel.toLowerCase()} into measurable results.`,
+        `Risk & Governance: Key safeguards ensuring reliable, ethical, and scalable outcomes.`,
+        `Forward Priority: Concrete milestones to advance ${themeLabel.toLowerCase()} over the next quarter.`,
+      ],
+      customSentences: [
+        `Key Takeaway: Mastering ${themeLabel.toLowerCase()} strengthens the foundation and scalability of ${titleTopic}.`,
+      ],
+      presenterNotes: `Walk the audience through the practical pillars of ${themeLabel} in ${titleTopic}.`,
+    };
+  });
 
   return {
     id: 'deck_' + Date.now(),

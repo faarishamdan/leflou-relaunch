@@ -102,6 +102,7 @@ interface ChatAreaProps {
   onDeleteGeneratedImage?: (messageId: string) => void;
   onStopGeneration?: () => void;
   settings: AppSettings;
+  onToggleAutoScroll?: () => void;
   isLoading: boolean;
   guestChatCount?: number;
   isGuest?: boolean;
@@ -799,6 +800,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onStopGeneration,
   onEditMessage,
   settings,
+  onToggleAutoScroll,
   isLoading,
   guestChatCount = 0,
   isGuest = false,
@@ -982,20 +984,28 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   const messages = session?.messages || [];
 
-  // Scroll to bottom within container only, ensuring top bar and logo stay permanently visible
+  // Scroll to bottom within container only when Auto-Scroll is enabled, ensuring top bar stays visible
   useEffect(() => {
     if (typeof window !== 'undefined') {
       window.scrollTo(0, 0);
       document.body.scrollTop = 0;
       document.documentElement.scrollTop = 0;
     }
-    if (messagesContainerRef.current) {
-      messagesContainerRef.current.scrollTo({
-        top: messagesContainerRef.current.scrollHeight,
-        behavior: 'smooth',
-      });
-    }
-  }, [messages, isLoading]);
+    if (settings.autoScrollResponse === false || messages.length === 0) return;
+
+    const timer = setTimeout(() => {
+      if (messagesContainerRef.current) {
+        messagesContainerRef.current.scrollTo({
+          top: messagesContainerRef.current.scrollHeight,
+          behavior: 'smooth',
+        });
+      } else {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      }
+    }, 60);
+
+    return () => clearTimeout(timer);
+  }, [messages, isLoading, settings.autoScrollResponse]);
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setInputText(e.target.value);
@@ -3622,6 +3632,28 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <Globe className={`w-3.5 h-3.5 shrink-0 ${isWebSearchActive ? 'text-cyan-300' : 'text-slate-400'}`} />
                   <span className="text-[11px] font-medium">Search</span>
                 </button>
+
+                {onToggleAutoScroll && (
+                  <button
+                    type="button"
+                    onClick={onToggleAutoScroll}
+                    className={`h-8 px-2 sm:px-2.5 rounded-full text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer shrink-0 ${
+                      settings.autoScrollResponse !== false
+                        ? isLight
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35'
+                        : isLight
+                        ? 'text-slate-500 hover:text-slate-900 bg-slate-100 border border-slate-200'
+                        : 'text-slate-400 hover:text-white bg-white/5 border border-white/10'
+                    }`}
+                    title={`Auto-Scroll After Response: ${settings.autoScrollResponse !== false ? 'ON' : 'OFF'}`}
+                  >
+                    <ArrowDown className={`w-3.5 h-3.5 shrink-0 ${settings.autoScrollResponse !== false ? 'text-emerald-400' : 'text-slate-400'}`} />
+                    <span className="hidden sm:inline text-[11px] font-medium">
+                      Auto-Scroll {settings.autoScrollResponse !== false ? 'On' : 'Off'}
+                    </span>
+                  </button>
+                )}
 
                 {inputText.trim().length > 0 && (
                   <span

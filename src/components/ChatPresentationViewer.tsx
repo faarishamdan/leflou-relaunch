@@ -349,21 +349,32 @@ export const ChatPresentationViewer: React.FC<ChatPresentationViewerProps> = ({
 
           {/* Slide Footer / Progress Navigation Bar */}
           <div className="relative z-10 flex items-center justify-between pt-3 border-t border-white/10 text-xs">
-            {/* Slide Dots Indicator */}
-            <div className="flex items-center gap-1.5">
-              {slides.map((_, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setCurrentSlideIndex(i)}
-                  className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                    i === currentSlideIndex
-                      ? 'w-6 bg-indigo-400'
-                      : 'w-1.5 bg-white/20 hover:bg-white/40'
-                  }`}
-                  title={`Go to slide ${i + 1}`}
-                />
-              ))}
+            {/* Slide Dots Indicator (compact for 20/30/50 slide decks) */}
+            <div className="flex items-center gap-1 flex-wrap max-w-[65%]">
+              {slides.length <= 20 ? (
+                slides.map((_, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => setCurrentSlideIndex(i)}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      i === currentSlideIndex
+                        ? 'w-6 bg-indigo-400'
+                        : 'w-1.5 bg-white/20 hover:bg-white/40'
+                    }`}
+                    title={`Go to slide ${i + 1}`}
+                  />
+                ))
+              ) : (
+                <div className="flex items-center gap-2">
+                  <div className="w-28 sm:w-40 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full bg-indigo-400 rounded-full transition-all"
+                      style={{ width: `${((currentSlideIndex + 1) / slides.length) * 100}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Prev / Next Controls */}
@@ -464,16 +475,25 @@ export const ChatPresentationViewer: React.FC<ChatPresentationViewerProps> = ({
             >
               ← Previous Slide
             </button>
-            <div className="flex gap-2">
-              {slides.map((_, i) => (
+            {slides.length <= 20 ? (
+              <div className="flex gap-2">
+                {slides.map((_, i) => (
+                  <div
+                    key={i}
+                    className={`h-2 rounded-full transition-all ${
+                      i === currentSlideIndex ? 'w-8 bg-indigo-400' : 'w-2 bg-white/30'
+                    }`}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="w-36 sm:w-64 h-2 rounded-full bg-white/20 overflow-hidden">
                 <div
-                  key={i}
-                  className={`h-2 rounded-full transition-all ${
-                    i === currentSlideIndex ? 'w-8 bg-indigo-400' : 'w-2 bg-white/30'
-                  }`}
+                  className="h-full bg-indigo-400 rounded-full transition-all"
+                  style={{ width: `${((currentSlideIndex + 1) / slides.length) * 100}%` }}
                 />
-              ))}
-            </div>
+              </div>
+            )}
             <button
               type="button"
               onClick={handleNext}

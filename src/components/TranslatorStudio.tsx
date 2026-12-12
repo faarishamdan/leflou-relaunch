@@ -13,6 +13,7 @@ import {
   BookOpen,
   CheckCircle2,
   Loader2,
+  ArrowDown,
 } from 'lucide-react';
 import { NexaLogo } from './NexaLogo';
 import { playUiSound } from '../utils/audio';
@@ -112,12 +113,16 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
 interface TranslatorStudioProps {
   themeMode?: 'dark' | 'light';
   soundEffects?: boolean;
+  autoScroll?: boolean;
+  onToggleAutoScroll?: () => void;
   onSendToChat?: (translatedText: string) => void;
 }
 
 export const TranslatorStudio: React.FC<TranslatorStudioProps> = ({
   themeMode = 'dark',
   soundEffects = true,
+  autoScroll = true,
+  onToggleAutoScroll,
   onSendToChat,
 }) => {
   const isLight = themeMode === 'light';
@@ -146,6 +151,16 @@ export const TranslatorStudio: React.FC<TranslatorStudioProps> = ({
   ]);
 
   const recognitionRef = useRef<any>(null);
+  const outputCardRef = useRef<HTMLDivElement>(null);
+  const [translateResponseSeq, setTranslateResponseSeq] = useState(0);
+
+  useEffect(() => {
+    if (!autoScroll || translateResponseSeq === 0) return;
+    const t = setTimeout(() => {
+      outputCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [translateResponseSeq, autoScroll]);
 
   const sourceLangObj = SUPPORTED_LANGUAGES.find((l) => l.code === sourceLang) || SUPPORTED_LANGUAGES[0];
   const targetLangObj = SUPPORTED_LANGUAGES.find((l) => l.code === targetLang) || SUPPORTED_LANGUAGES[1];
@@ -171,6 +186,7 @@ export const TranslatorStudio: React.FC<TranslatorStudioProps> = ({
 
     if (sourceLang === targetLang) {
       setTranslatedText(query);
+      setTranslateResponseSeq((s) => s + 1);
       return;
     }
 
@@ -192,6 +208,7 @@ export const TranslatorStudio: React.FC<TranslatorStudioProps> = ({
         const data = await res.json();
         const result = data.translatedText || query;
         setTranslatedText(result);
+        setTranslateResponseSeq((s) => s + 1);
         setHistory((prev) => [
           { sourceText: query, translatedText: result, from: sourceLang, to: targetLang },
           ...prev.slice(0, 7),
@@ -203,6 +220,7 @@ export const TranslatorStudio: React.FC<TranslatorStudioProps> = ({
       // Client offline fallback dictionary & neural translator
       const fallbackResult = getOfflineTranslation(query, sourceLang, targetLang);
       setTranslatedText(fallbackResult);
+      setTranslateResponseSeq((s) => s + 1);
       setHistory((prev) => [
         { sourceText: query, translatedText: fallbackResult, from: sourceLang, to: targetLang },
         ...prev.slice(0, 7),
@@ -330,8 +348,25 @@ export const TranslatorStudio: React.FC<TranslatorStudioProps> = ({
           </div>
         </div>
 
-        {/* Quick Quickstart buttons */}
+        {/* Quick Quickstart & Auto-Scroll buttons */}
         <div className="flex items-center gap-2">
+          {onToggleAutoScroll && (
+            <button
+              type="button"
+              onClick={onToggleAutoScroll}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+                autoScroll
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35'
+                  : isLight
+                  ? 'bg-slate-100 text-slate-600 border-slate-200'
+                  : 'bg-slate-900 text-slate-400 border-slate-800'
+              }`}
+              title={`Auto-Scroll After Translation: ${autoScroll ? 'ON' : 'OFF'}`}
+            >
+              <ArrowDown className={`w-3.5 h-3.5 ${autoScroll ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <span className="hidden sm:inline">Auto-Scroll {autoScroll ? 'On' : 'Off'}</span>
+            </button>
+          )}
           <button
             onClick={() => {
               setInputText(sourceLangObj.samplePhrase);
@@ -492,7 +527,8 @@ export const TranslatorStudio: React.FC<TranslatorStudioProps> = ({
 
           {/* Right Column: Output Box */}
           <div
-            className={`p-4 sm:p-5 rounded-2xl border shadow-xl flex flex-col justify-between ${
+            ref={outputCardRef}
+            className={`p-4 sm:p-5 rounded-2xl border shadow-xl flex flex-col justify-between scroll-mt-6 ${
               isLight ? 'bg-white border-slate-200' : 'bg-[#0a0d18] border-slate-800/90'
             }`}
           >

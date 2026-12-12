@@ -258,4 +258,5 @@ export interface AppSettings {
   deepThinkingEnabled: boolean; // Gemini Extended Thinking toggle
   secondaryApiKey?: string; // Optional user-provided 2nd API key for multi-key rotation
   themeMode?: 'dark' | 'light'; // Light / Dark theme background mode
+  autoScrollResponse?: boolean; // Auto-scroll smoothly after every response across all options
 }

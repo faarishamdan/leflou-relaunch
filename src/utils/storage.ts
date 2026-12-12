@@ -261,11 +261,8 @@ export interface PlanCapabilities {
   maxSlides: number;
 }
 
-export function getMaxAllowedSlides(user?: UserProfile | null): number {
-  if (!user) return 20;
-  if (user.plan === 'Platinum' || hasUnlimitedCredits(user)) return 50;
-  if (user.plan === 'Gold' || user.plan === 'Pro') return 30;
-  return 20; // Silver FREE plan (max 20 slides)
+export function getMaxAllowedSlides(_user?: UserProfile | null): number {
+  return 50; // Support 20, 30, and 50 slide decks across all tiers
 }
 
 export function getPlanCapabilities(plan: SubscriptionPlan, isFounder?: boolean): PlanCapabilities {
@@ -289,11 +286,11 @@ export function getPlanCapabilities(plan: SubscriptionPlan, isFounder?: boolean)
       priceRupees: 999,
       name: 'GOLD (Rs. 999/year)',
       badgeText: 'GOLD PRO',
-      maxSlides: 30,
+      maxSlides: 50,
     };
   }
 
-  // SILVER FREE default tier (10 Images / Day FREE, Coding Help FREE, Easy Tools FREE)
+  // SILVER FREE default tier (10 Images / Day FREE, Coding Help FREE, Easy Tools FREE, Up to 50 Slides)
   return {
     maxImages: 10,
     isUnlimitedImages: false,
@@ -301,7 +298,7 @@ export function getPlanCapabilities(plan: SubscriptionPlan, isFounder?: boolean)
     priceRupees: 0,
     name: 'SILVER FREE',
     badgeText: 'SILVER FREE',
-    maxSlides: 20,
+    maxSlides: 50,
   };
 }
 
@@ -316,6 +313,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   deepThinkingEnabled: true,
   secondaryApiKey: '',
   themeMode: 'dark',
+  autoScrollResponse: true,
 };
 
 const GUEST_CHAT_COUNT_KEY = 'le_flou_guest_chat_count_v2';
@@ -647,7 +645,12 @@ export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      autoScrollResponse: parsed?.autoScrollResponse !== false,
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }

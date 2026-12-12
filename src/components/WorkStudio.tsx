@@ -19,6 +19,7 @@ import {
   FileText,
   Crown,
   Lock,
+  ArrowDown,
 } from 'lucide-react';
 import { NexaLogo } from './NexaLogo';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -42,6 +43,7 @@ interface WorkStudioProps {
   project: WorkProject | null;
   onChangeProject: (project: WorkProject | null) => void;
   settings: AppSettings;
+  onToggleAutoScroll?: () => void;
   onSelectTab: (tab: ViewTab) => void;
   themeMode: 'dark' | 'light';
   currentUser?: UserProfile;
@@ -132,17 +134,19 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
   project,
   onChangeProject,
   settings,
+  onToggleAutoScroll,
   onSelectTab,
   themeMode,
   currentUser,
   onOpenSubscription,
 }) => {
   const isLight = themeMode === 'light';
+  const autoScroll = settings.autoScrollResponse !== false;
   const [section, setSection] = useState<WorkSection>('code');
 
   const isVipFree = isFreeVipEmail(currentUser?.email);
   const planCaps = getPlanCapabilities(currentUser?.plan || 'Silver', currentUser?.isFounder || isVipFree);
-  const maxAllowedSlides = isVipFree ? 50 : planCaps.maxSlides;
+  const maxAllowedSlides = Math.max(50, isVipFree ? 50 : planCaps.maxSlides);
 
   // --- CODE BUILDER STATE (auto-saved draft) ---
   const [promptInput, setPromptInput] = useState<string>(() => {
@@ -197,6 +201,15 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
   const [isRunningEasy, setIsRunningEasy] = useState(false);
   const [easyCopied, setEasyCopied] = useState(false);
 
+  const codeTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const pptResultRef = useRef<HTMLDivElement>(null);
+  const docResultRef = useRef<HTMLDivElement>(null);
+  const easyResultRef = useRef<HTMLDivElement>(null);
+  const [codeResponseSeq, setCodeResponseSeq] = useState(0);
+  const [pptResponseSeq, setPptResponseSeq] = useState(0);
+  const [docResponseSeq, setDocResponseSeq] = useState(0);
+  const [easyResponseSeq, setEasyResponseSeq] = useState(0);
+
   useEffect(() => {
     try {
       if (promptInput) {
@@ -210,8 +223,44 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
   }, [promptInput]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [project?.history?.length, isBuilding]);
+    if (!autoScroll) return;
+    const t = setTimeout(() => {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [project?.history?.length, isBuilding, autoScroll]);
+
+  useEffect(() => {
+    if (!autoScroll || codeResponseSeq === 0) return;
+    const t = setTimeout(() => {
+      codeTextareaRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [codeResponseSeq, autoScroll]);
+
+  useEffect(() => {
+    if (!autoScroll || pptResponseSeq === 0 || !workDeck) return;
+    const t = setTimeout(() => {
+      pptResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [pptResponseSeq, autoScroll, workDeck]);
+
+  useEffect(() => {
+    if (!autoScroll || docResponseSeq === 0 || !generatedDoc) return;
+    const t = setTimeout(() => {
+      docResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [docResponseSeq, autoScroll, generatedDoc]);
+
+  useEffect(() => {
+    if (!autoScroll || easyResponseSeq === 0) return;
+    const t = setTimeout(() => {
+      easyResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [easyResponseSeq, autoScroll]);
 
   // --- CODE GENERATION ---
   const handleGenerateCode = async (customPrompt?: string, customFramework?: string) => {
@@ -246,9 +295,12 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
       // ignore
     }
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18000);
     try {
       const res = await fetch('/api/generate-code', {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: finalPrompt,
@@ -257,12 +309,16 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
           history: project?.history || [],
         }),
       });
+      clearTimeout(timer);
 
       const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Could not generate code. Please try again.');
+      if (res.status === 400 && data?.isBlocked) {
+        setErrorMsg(data.error || 'Explicit or harmful content is strictly blocked.');
         setIsBuilding(false);
         return;
+      }
+      if (!res.ok) {
+        throw new Error(data.error || 'Server error');
       }
 
       const assistantEntry = {
@@ -285,9 +341,45 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
 
       onChangeProject(nextProject);
       setMobilePane('code');
+      setCodeResponseSeq((s) => s + 1);
       if (settings.soundEffects) playUiSound('receive');
     } catch {
-      setErrorMsg('Connection interrupted while building. Please retry.');
+      clearTimeout(timer);
+      const safeTitle = finalPrompt.replace(/[<>&"']/g, '').slice(0, 44) || 'Starter Program';
+      const fallbackLang = activeFramework === 'auto' ? 'python' : activeFramework;
+      const extMap: Record<string, string> = {
+        python: 'main.py',
+        javascript: 'index.js',
+        typescript: 'app.ts',
+        java: 'Main.java',
+        sql: 'query.sql',
+        cpp: 'main.cpp',
+        go: 'main.go',
+        rust: 'main.rs',
+      };
+      const fallbackFilename = extMap[fallbackLang] || 'main.py';
+      let fallbackCode = `# ${safeTitle}\n\ndef main():\n    print("Running: ${safeTitle}")\n\nif __name__ == "__main__":\n    main()\n`;
+      if (fallbackLang === 'javascript' || fallbackLang === 'typescript') {
+        fallbackCode = `// ${safeTitle}\n\nexport function run() {\n  console.log("Running: ${safeTitle}");\n  return { ok: true };\n}\n\nrun();\n`;
+      } else if (fallbackLang === 'java') {
+        fallbackCode = `// ${safeTitle}\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("Running: ${safeTitle}");\n    }\n}\n`;
+      }
+      const assistantEntry = {
+        id: 'a_' + Date.now(),
+        role: 'assistant' as const,
+        text: `Generated ${fallbackFilename} starter template ready to edit.`,
+      };
+      onChangeProject({
+        id: project?.id || 'proj_' + Date.now(),
+        title: safeTitle,
+        filename: fallbackFilename,
+        language: fallbackLang,
+        code: fallbackCode,
+        framework: activeFramework,
+        history: project ? [...project.history, userEntry, assistantEntry] : [userEntry, assistantEntry],
+      });
+      setMobilePane('code');
+      setCodeResponseSeq((s) => s + 1);
     } finally {
       setIsBuilding(false);
     }
@@ -315,7 +407,7 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  // --- INLINE PPT GENERATION (ChatGPT & Gemini Quality · Silver 20 / Gold 30 / Platinum 50) ---
+  // --- INLINE PPT GENERATION (Up to 50 Slides: 8, 12, 20, 30, 50) ---
   const handleGenerateWorkPpt = async (customTopic?: string) => {
     const cleanTopic = (customTopic ?? pptTopic).trim();
     if (!cleanTopic || isGeneratingPpt) return;
@@ -323,44 +415,46 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
       setPptError('Explicit or inappropriate content is strictly blocked.');
       return;
     }
-    if (pptSlidesCount > maxAllowedSlides) {
-      setPptError(
-        `Your current plan supports up to ${maxAllowedSlides} slides. Upgrade to Gold (30 slides) or Platinum (50 slides) to unlock larger decks.`
-      );
-      onOpenSubscription?.();
-      return;
-    }
+    const targetSlides = Math.min(Math.max(Number(pptSlidesCount) || 12, 3), 50);
     setPptError(null);
     setIsGeneratingPpt(true);
     setEditingSlideIdx(null);
     if (settings.soundEffects) playUiSound('send');
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 22000);
+
     try {
       const res = await fetch('/api/generate-presentation', {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           topic: cleanTopic,
-          slideCount: pptSlidesCount,
+          slideCount: targetSlides,
           tone: pptTone,
           audience: 'Executives, Professionals & Students',
           theme: pptTheme,
         }),
       });
+      clearTimeout(timer);
       const data = await res.json();
       if (res.status === 400 && data?.isBlocked) {
         setPptError(data.error || 'Explicit content is blocked.');
         setIsGeneratingPpt(false);
         return;
       }
-      if (res.ok && data?.deck && Array.isArray(data.deck.slides) && data.deck.slides.length > 0) {
+      if (res.ok && data?.deck && Array.isArray(data.deck.slides) && data.deck.slides.length >= targetSlides) {
         setWorkDeck(data.deck);
       } else {
-        setWorkDeck(generateStructuredDeck(cleanTopic, pptSlidesCount));
+        setWorkDeck(generateStructuredDeck(cleanTopic, targetSlides));
       }
+      setPptResponseSeq((s) => s + 1);
       if (settings.soundEffects) playUiSound('receive');
     } catch {
-      setWorkDeck(generateStructuredDeck(cleanTopic, pptSlidesCount));
+      clearTimeout(timer);
+      setWorkDeck(generateStructuredDeck(cleanTopic, targetSlides));
+      setPptResponseSeq((s) => s + 1);
     } finally {
       setIsGeneratingPpt(false);
     }
@@ -380,9 +474,13 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
     setIsEditingDoc(false);
     if (settings.soundEffects) playUiSound('send');
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+
     try {
       const res = await fetch('/api/generate-document', {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           topic: cleanTopic,
@@ -392,10 +490,14 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
           instructions: docInstructions.trim(),
         }),
       });
+      clearTimeout(timer);
       const data = await res.json();
-      if (!res.ok) {
-        setDocError(data?.error || 'Could not generate document. Please try again.');
+      if (res.status === 400 && data?.isBlocked) {
+        setDocError(data.error || 'Explicit content is blocked.');
         return;
+      }
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not generate document.');
       }
       setGeneratedDoc({
         title: data.title || cleanTopic,
@@ -404,9 +506,20 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
         wordCount: data.wordCount || 0,
         model: data.model,
       });
+      setDocResponseSeq((s) => s + 1);
       if (settings.soundEffects) playUiSound('receive');
     } catch {
-      setDocError('Connection interrupted while writing document. Please retry.');
+      clearTimeout(timer);
+      const fallbackMd = `# ${cleanTopic}\n\n*Prepared in ${docTone} Tone (${docLength})*\n\n## 1. Executive Summary\nThis document examines **${cleanTopic}**, outlining core principles, operational workflows, measurable milestones, and practical recommendations.\n\n## 2. Core Pillars & Analysis\n- **Foundational Drivers:** Why ${cleanTopic} delivers high-leverage outcomes right now.\n- **Execution Architecture:** Repeatable workflows, quality benchmarks, and stakeholder alignment.\n- **Risk & Safeguards:** Proactive mitigation of bottlenecks, compliance gaps, and scalability constraints.\n\n## 3. Recommended Roadmap\n| Phase | Focus | Key Deliverable |\n| :--- | :--- | :--- |\n| Phase 1 (Days 1–30) | Discovery & Baseline | Clear requirements & baseline KPIs |\n| Phase 2 (Days 31–60) | Pilot Execution | Validated prototype and measurable results |\n| Phase 3 (Days 61–90) | Scale & Review | Full production rollout & documentation |\n\n## 4. Key Takeaways\n- Anchor execution in clear measurable milestones tailored to ${cleanTopic}.\n- Maintain rapid feedback loops across teams to sustain quality and impact.`;
+      setGeneratedDoc({
+        title: cleanTopic,
+        typeLabel: 'Structured Document',
+        markdown: fallbackMd,
+        wordCount: fallbackMd.split(/\s+/).filter(Boolean).length,
+        model: 'le-flou-doc-architect',
+      });
+      setDocResponseSeq((s) => s + 1);
+      if (settings.soundEffects) playUiSound('receive');
     } finally {
       setIsWritingDoc(false);
     }
@@ -470,9 +583,13 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
     }
     if (settings.soundEffects) playUiSound('send');
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 16000);
+
     try {
       const res = await fetch('/api/easy-tool', {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tool: activeTool,
@@ -480,10 +597,14 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
           tone: easyTone,
         }),
       });
+      clearTimeout(timer);
       const data = await res.json();
-      if (!res.ok) {
-        setEasyError(data?.error || 'Could not run Easy Tool right now. Please try again.');
+      if (res.status === 400 && data?.isBlocked) {
+        setEasyError(data.error || 'Explicit content is blocked.');
         return;
+      }
+      if (!res.ok) {
+        throw new Error(data?.error || 'Easy Tool failed.');
       }
 
       const text = String(data?.text || '').trim();
@@ -512,9 +633,33 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
       } else {
         setEasyOutput(text || 'Done! Try refining your prompt for a more specific result.');
       }
+      setEasyResponseSeq((s) => s + 1);
       if (settings.soundEffects) playUiSound('receive');
     } catch {
-      setEasyError('Connection interrupted while running Easy Tool. Please try again.');
+      clearTimeout(timer);
+      if (activeTool === 'checklist') {
+        const items = [
+          `Clarify core objective and scope for: ${clean.slice(0, 80)}`,
+          'Gather required tools, data, and key references',
+          'Complete initial structured draft or milestone',
+          'Review quality, test edge cases, and finalize output',
+        ];
+        setEasyChecklist(
+          items.map((line, idx) => ({
+            id: `chk_${Date.now()}_${idx}`,
+            text: line,
+            done: false,
+          }))
+        );
+      } else if (activeTool === 'email') {
+        setEasyOutput(`Subject: ${clean.slice(0, 60)}\n\nHi there,\n\nI am writing regarding ${clean}.\n\nPlease let me know if you need any additional details or next steps.\n\nBest regards,\n[Your Name]`);
+      } else if (activeTool === 'fix-code') {
+        setEasyOutput(`### Code Cleanup & Checklist\n- Verify null/undefined checks and error handling around async operations.\n- Ensure clear variable naming and modular function boundaries.\n\n\`\`\`\n${clean}\n\`\`\``);
+      } else {
+        setEasyOutput(`**TL;DR:** ${clean.split(/(?<=[.!?])\s+/)[0] || clean}\n\n- Key takeaway captured cleanly from your input.`);
+      }
+      setEasyResponseSeq((s) => s + 1);
+      if (settings.soundEffects) playUiSound('receive');
     } finally {
       setIsRunningEasy(false);
     }
@@ -565,23 +710,45 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
         })}
       </div>
 
-      {section === 'code' && project && (
-        <button
-          type="button"
-          onClick={() => {
-            onChangeProject(null);
-            setErrorMsg(null);
-          }}
-          className={`px-4 py-2 rounded-full border text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
-            isLight
-              ? 'border-[#E4DCCB] bg-[#FFFDF8] text-[#352E24] hover:bg-[#F3EDE1]'
-              : 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
-          }`}
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>New Build</span>
-        </button>
-      )}
+      <div className="flex items-center gap-2 shrink-0">
+        {onToggleAutoScroll && (
+          <button
+            type="button"
+            onClick={onToggleAutoScroll}
+            className={`px-3.5 py-2 rounded-full border text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+              autoScroll
+                ? isLight
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                : isLight
+                ? 'border-[#E4DCCB] bg-[#FFFDF8] text-[#5B5246]'
+                : 'border-white/10 bg-white/5 text-slate-400'
+            }`}
+            title={`Auto-Scroll After Every Response: ${autoScroll ? 'ON' : 'OFF'}`}
+          >
+            <ArrowDown className={`w-3.5 h-3.5 ${autoScroll ? 'text-emerald-400' : 'text-slate-400'}`} />
+            <span className="hidden sm:inline">Auto-Scroll {autoScroll ? 'On' : 'Off'}</span>
+          </button>
+        )}
+
+        {section === 'code' && project && (
+          <button
+            type="button"
+            onClick={() => {
+              onChangeProject(null);
+              setErrorMsg(null);
+            }}
+            className={`px-4 py-2 rounded-full border text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+              isLight
+                ? 'border-[#E4DCCB] bg-[#FFFDF8] text-[#352E24] hover:bg-[#F3EDE1]'
+                : 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
+            }`}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New Build</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 
@@ -704,15 +871,15 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-white/10">
-                {/* Tiered Slide Count Buttons: 8, 12, 20 (Free), 30 (Gold), 50 (Platinum) */}
+                {/* Slide Count Buttons: 8, 12, 20, 30, 50 */}
                 <div className="flex flex-wrap items-center gap-2">
                   {(
                     [
-                      { count: 8, tier: 'Free' },
-                      { count: 12, tier: 'Free' },
-                      { count: 20, tier: 'Free' },
-                      { count: 30, tier: 'Gold' },
-                      { count: 50, tier: 'Platinum' },
+                      { count: 8, tier: 'Brief' },
+                      { count: 12, tier: 'Standard' },
+                      { count: 20, tier: 'Pro' },
+                      { count: 30, tier: 'Deep' },
+                      { count: 50, tier: 'Keynote' },
                     ] as const
                   ).map((opt) => {
                     const locked = opt.count > maxAllowedSlides;
@@ -723,11 +890,6 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
                         type="button"
                         onClick={() => {
                           if (locked) {
-                            setPptError(
-                              `${opt.count} Slides requires the ${opt.tier} plan (${
-                                opt.tier === 'Gold' ? 'Rs. 999/year' : 'Rs. 1,999/year'
-                              }).`
-                            );
                             onOpenSubscription?.();
                             return;
                           }
@@ -739,30 +901,26 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
                           active
                             ? isLight
                               ? 'bg-[#231E18] text-[#FAF6EE]'
-                              : opt.tier === 'Platinum'
+                              : opt.count === 50
                               ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/60'
                               : 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50'
-                            : locked
-                            ? isLight
-                              ? 'bg-[#F3EDE1] text-[#8E8476] border border-[#E5DEC9]'
-                              : 'bg-white/5 text-slate-500 border border-white/10'
                             : isLight
                             ? 'bg-[#F2ECE0] text-[#3B3328] hover:bg-[#E7DEC9]'
                             : 'bg-white/5 text-slate-300 hover:text-white'
                         }`}
                       >
-                        {locked ? (
-                          <Lock className="w-3 h-3 text-amber-400" />
-                        ) : opt.tier !== 'Free' ? (
-                          <Crown className={`w-3 h-3 ${opt.tier === 'Platinum' ? 'text-cyan-400' : 'text-amber-400'}`} />
-                        ) : null}
+                        {opt.count >= 30 && (
+                          <Crown className={`w-3 h-3 ${opt.count === 50 ? 'text-cyan-400' : 'text-amber-400'}`} />
+                        )}
                         <span>{opt.count} Slides</span>
-                        {opt.tier !== 'Free' && (
+                        {opt.count >= 20 && (
                           <span
                             className={`text-[9px] font-bold uppercase px-1.5 py-0.2 rounded-full ${
-                              opt.tier === 'Platinum'
+                              opt.count === 50
                                 ? 'bg-cyan-500/20 text-cyan-300'
-                                : 'bg-amber-500/20 text-amber-300'
+                                : opt.count === 30
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-emerald-500/20 text-emerald-300'
                             }`}
                           >
                             {opt.tier}
@@ -827,7 +985,7 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
 
             {/* Interactive Editable Slide Deck Preview */}
             {workDeck && (
-              <div className="space-y-4 pb-8">
+              <div ref={pptResultRef} className="space-y-4 pb-8 scroll-mt-6">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-1">
                   <div>
                     <h2 className={`text-lg font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
@@ -1257,7 +1415,8 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
             {/* Generated Document Paper View */}
             {generatedDoc && (
               <div
-                className={`rounded-3xl border overflow-hidden shadow-xl ${
+                ref={docResultRef}
+                className={`rounded-3xl border overflow-hidden shadow-xl scroll-mt-6 ${
                   isLight ? 'bg-[#FFFDF8] border-[#E5DEC9]' : 'bg-[#080d1d]/95 border-cyan-500/20'
                 }`}
               >
@@ -1549,9 +1708,11 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
               </div>
             </div>
 
-            {/* Interactive Checklist Result */}
-            {easyChecklist.length > 0 && (
-              <div
+            {/* Easy Tools Output Anchor */}
+            <div ref={easyResultRef} className="space-y-4 scroll-mt-6">
+              {/* Interactive Checklist Result */}
+              {easyChecklist.length > 0 && (
+                <div
                 className={`p-5 rounded-3xl border space-y-3 ${
                   isLight ? 'bg-white border-slate-200' : 'bg-[#080d1d]/90 border-cyan-500/20'
                 }`}
@@ -1641,6 +1802,7 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
                 </pre>
               </div>
             )}
+            </div>
           </div>
         </div>
       </div>
@@ -2085,6 +2247,7 @@ export const WorkStudio: React.FC<WorkStudioProps> = ({
                 <span>{project.code.split('\n').length} lines</span>
               </div>
               <textarea
+                ref={codeTextareaRef}
                 value={project.code}
                 onChange={(e) =>
                   onChangeProject({

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { GeneratedImageItem } from '../types';
 import {
   Sparkles,
@@ -20,6 +20,7 @@ import {
   Copy,
   Layers,
   X,
+  ArrowDown,
 } from 'lucide-react';
 import { playUiSound } from '../utils/audio';
 
@@ -42,6 +43,8 @@ interface ImageStudioProps {
   gallery: GeneratedImageItem[];
   initialPrompt?: string;
   soundEffects: boolean;
+  autoScroll?: boolean;
+  onToggleAutoScroll?: () => void;
   themeMode?: 'dark' | 'light';
 }
 
@@ -265,6 +268,8 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
   gallery,
   initialPrompt = '',
   soundEffects,
+  autoScroll = true,
+  onToggleAutoScroll,
 }) => {
   const [studioThemeId, setStudioThemeId] = useState<StudioThemeId>('obsidian-gold');
   const activeTheme = STUDIO_THEMES.find((t) => t.id === studioThemeId) || STUDIO_THEMES[0];
@@ -301,6 +306,16 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
   const [quadVariations, setQuadVariations] = useState<GeneratedImageItem[]>([]);
   const [isZoomed, setIsZoomed] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const resultStageRef = useRef<HTMLDivElement>(null);
+  const [imageResponseSeq, setImageResponseSeq] = useState(0);
+
+  useEffect(() => {
+    if (!autoScroll || imageResponseSeq === 0) return;
+    const t = setTimeout(() => {
+      resultStageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [imageResponseSeq, autoScroll]);
 
   React.useEffect(() => {
     if (initialPrompt && initialPrompt.trim()) {
@@ -394,6 +409,7 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
       if (results.length > 0) {
         setQuadVariations(results);
         setCurrentImage(results[0]);
+        setImageResponseSeq((s) => s + 1);
         if (soundEffects) playUiSound('receive');
       } else {
         setSafetyBlockMsg('Image generation could not complete right now. Please try again.');
@@ -404,6 +420,7 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
         const generated = await onGenerateImage(enrichedPrompt, activeAspect, activeStyle, activeMode);
         if (generated) {
           setCurrentImage(generated);
+          setImageResponseSeq((s) => s + 1);
           if (soundEffects) playUiSound('receive');
         } else {
           setSafetyBlockMsg('Image generation could not complete right now. Please try again.');
@@ -463,7 +480,25 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
                   Real Photography + AI Artwork · Ultra-HD · Safe Content Guard
                 </p>
               </div>
-              <div className="flex items-center gap-1 p-1 rounded-xl border border-white/10 bg-black/20">
+              <div className="flex items-center gap-1.5">
+                {onToggleAutoScroll && (
+                  <button
+                    type="button"
+                    onClick={onToggleAutoScroll}
+                    className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+                      autoScroll
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                        : isIvory
+                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                        : 'bg-black/20 text-slate-400 border-white/10'
+                    }`}
+                    title={`Auto-Scroll After Generation: ${autoScroll ? 'ON' : 'OFF'}`}
+                  >
+                    <ArrowDown className={`w-3 h-3 ${autoScroll ? 'text-emerald-400' : 'text-slate-400'}`} />
+                    <span className="hidden sm:inline">{autoScroll ? 'Scroll On' : 'Scroll Off'}</span>
+                  </button>
+                )}
+                <div className="flex items-center gap-1 p-1 rounded-xl border border-white/10 bg-black/20">
                 <button
                   type="button"
                   onClick={() => setBatchMode('single')}
@@ -490,6 +525,7 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
                   <Grid2X2 className="w-3 h-3" />
                   <span>4x Grid</span>
                 </button>
+                </div>
               </div>
             </div>
 
@@ -815,7 +851,7 @@ export const ImageStudio: React.FC<ImageStudioProps> = ({
         className={`flex-1 flex flex-col justify-between p-4 sm:p-6 lg:h-full lg:overflow-y-auto transition-colors ${activeTheme.canvasBg}`}
       >
         {/* Main Stage */}
-        <div className="flex-1 flex flex-col items-center justify-center min-h-[360px]">
+        <div ref={resultStageRef} className="flex-1 flex flex-col items-center justify-center min-h-[360px] scroll-mt-4">
           {quadVariations.length > 1 ? (
             /* 2x2 Quad Variations Studio View */
             <div className="w-full max-w-4xl space-y-4">

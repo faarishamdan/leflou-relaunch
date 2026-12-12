@@ -42,6 +42,8 @@ import { NexaLogo } from './NexaLogo';
 interface PptMakerProps {
   onOpenImageStudio?: (prompt: string) => void;
   soundEffects?: boolean;
+  autoScroll?: boolean;
+  onToggleAutoScroll?: () => void;
   currentUser?: UserProfile;
   onUpdateUser?: (u: UserProfile) => void;
   onOpenSubscription?: (reason?: string) => void;
@@ -434,6 +436,8 @@ const DEFAULT_TYPOGRAPHY: PresentationTypography = {
 
 export const PptMaker: React.FC<PptMakerProps> = ({
   soundEffects = true,
+  autoScroll = true,
+  onToggleAutoScroll,
   currentUser,
   onUpdateUser,
   onOpenSubscription,
@@ -479,11 +483,21 @@ export const PptMaker: React.FC<PptMakerProps> = ({
   // Photo upload ref
   const photoFileInputRef = useRef<HTMLInputElement>(null);
   const presentationRef = useRef<HTMLDivElement>(null);
+  const slideStageRef = useRef<HTMLDivElement>(null);
+  const [deckResponseSeq, setDeckResponseSeq] = useState(0);
 
   // Sync to localStorage
   useEffect(() => {
     localStorage.setItem('le_flou_presentation_deck', JSON.stringify(deck));
   }, [deck]);
+
+  useEffect(() => {
+    if (autoScroll === false || deckResponseSeq === 0) return;
+    const t = setTimeout(() => {
+      slideStageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [deckResponseSeq, autoScroll]);
 
   // Reset interactive highlight & quiz selection when switching slides
   useEffect(() => {
@@ -631,6 +645,7 @@ export const PptMaker: React.FC<PptMakerProps> = ({
       updatedAt: Date.now(),
     });
     setActiveSlideIndex(0);
+    setDeckResponseSeq((s) => s + 1);
     setIsTemplateModalOpen(false);
     showToast(`✨ Loaded template: "${template.name}"!`);
   };
@@ -674,46 +689,14 @@ export const PptMaker: React.FC<PptMakerProps> = ({
     handleUpdateCurrentSlide({ customSentences: updated });
   };
 
-  // Handle AI generation of presentation (supports up to 50 slides: 20 Silver, 30 Pro, 50 Platinum)
+  // Handle AI generation of presentation (supports 3 up to 50 slides: 20, 30, 50)
   const handleGenerateDeck = async () => {
-    // Plan Slide Cap Check:
-    // - Free / Silver: max 20 slides
-    // - Pro ($10): max 30 slides
-    // - Platinum ($20) & Founder/CEO/CTO: max 50 slides
-    const maxAllowed = getMaxAllowedSlides(currentUser);
-    if (slideCountInput > maxAllowed) {
-      if (slideCountInput > 30) {
-        if (onOpenSubscription) {
-          onOpenSubscription(
-            `50-Slide presentations are exclusively available on the Platinum Plan ($20 / Unlimited credits) or for Executive leadership (Founder/CEO/CTO). Your current limit is ${maxAllowed} slides.`
-          );
-        }
-        showToast(`👑 50 Slides requires Platinum Plan ($20 / Unlimited Credits). Your limit is ${maxAllowed} slides.`);
-        return;
-      } else if (slideCountInput > 20) {
-        if (onOpenSubscription) {
-          onOpenSubscription(
-            `30-Slide presentations require the Pro Plan ($10 / 1000 credits) or Platinum Plan (Unlimited). Your current limit is ${maxAllowed} slides.`
-          );
-        }
-        showToast(`💎 30 Slides requires Pro Plan ($10 / 1000 Credits). Your limit is ${maxAllowed} slides.`);
-        return;
-      }
-    }
+    const requestedCount = Math.min(Math.max(Number(slideCountInput) || 10, 3), 50);
 
-    // Credit Check: PPT generation costs 10 credits (Founder/CEO/CTO are fully free)
-    if (currentUser && onUpdateUser) {
-      if (!hasUnlimitedCredits(currentUser)) {
-        const canProceed = deductUserCredits(currentUser, CREDIT_COSTS.PPT_DECK, onUpdateUser);
-        if (!canProceed) {
-          if (onOpenSubscription) {
-            onOpenSubscription(
-              `PPT Presentation Maker requires ${CREDIT_COSTS.PPT_DECK} Credits. Your current balance is ${currentUser.credits ?? 0} credits.`
-            );
-          }
-          showToast(`⚠️ Requires ${CREDIT_COSTS.PPT_DECK} Credits (Balance: ${currentUser.credits ?? 0})`);
-          return;
-        }
+    // Optional credit tracking without blocking 20/30/50 slide generation
+    if (currentUser && onUpdateUser && !hasUnlimitedCredits(currentUser)) {
+      if ((currentUser.credits ?? 0) >= CREDIT_COSTS.PPT_DECK) {
+        deductUserCredits(currentUser, CREDIT_COSTS.PPT_DECK, onUpdateUser);
       }
     }
 
@@ -735,9 +718,13 @@ export const PptMaker: React.FC<PptMakerProps> = ({
       // ignore
     }
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 22000);
+
     try {
       const res = await fetch('/api/generate-presentation', {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(customApiKey ? { 'x-custom-api-key': customApiKey } : {}),
@@ -746,10 +733,11 @@ export const PptMaker: React.FC<PptMakerProps> = ({
           topic: queryTopic,
           audience: audienceInput,
           tone: toneInput,
-          slideCount: slideCountInput,
+          slideCount: requestedCount,
           theme: deck.theme || 'obsidian',
         }),
       });
+      clearTimeout(timer);
 
       if (res.status === 400) {
         showToast('🛡️ Explicit or inappropriate content is strictly prohibited.');
@@ -762,26 +750,29 @@ export const PptMaker: React.FC<PptMakerProps> = ({
       }
 
       const data = await res.json();
-      if (data.deck && Array.isArray(data.deck.slides) && data.deck.slides.length > 0) {
+      if (data.deck && Array.isArray(data.deck.slides) && data.deck.slides.length >= requestedCount) {
         setDeck({
           ...data.deck,
           theme: deck.theme || 'obsidian',
           typography,
         });
         setActiveSlideIndex(0);
+        setDeckResponseSeq((s) => s + 1);
         showToast(`✨ Generated ${data.deck.slides.length} distinct slides for "${data.deck.title}"!`);
       } else {
-        throw new Error('Invalid deck payload');
+        throw new Error('Incomplete deck payload');
       }
     } catch (err: any) {
-      console.error('Deck generation error:', err);
-      const fallbackDeck = generateStructuredDeck(queryTopic, slideCountInput);
+      clearTimeout(timer);
+      console.error('Deck generation fallback:', err);
+      const fallbackDeck = generateStructuredDeck(queryTopic, requestedCount);
       setDeck({
         ...fallbackDeck,
         theme: deck.theme || 'obsidian',
         typography,
       });
       setActiveSlideIndex(0);
+      setDeckResponseSeq((s) => s + 1);
       showToast(`✨ Generated ${fallbackDeck.slides.length} slides for "${fallbackDeck.title}"!`);
     } finally {
       setIsGenerating(false);
@@ -1220,6 +1211,22 @@ export const PptMaker: React.FC<PptMakerProps> = ({
 
         {/* Action Controls */}
         <div className="flex items-center gap-2 flex-wrap">
+          {onToggleAutoScroll && (
+            <button
+              type="button"
+              onClick={onToggleAutoScroll}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                autoScroll !== false
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                  : 'bg-slate-900 hover:bg-slate-800 text-slate-400 border-slate-800'
+              }`}
+              title={`Auto-Scroll After Every Response: ${autoScroll !== false ? 'ON' : 'OFF'}`}
+            >
+              <ArrowDown className={`w-3.5 h-3.5 ${autoScroll !== false ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <span className="hidden sm:inline">Auto-Scroll {autoScroll !== false ? 'On' : 'Off'}</span>
+            </button>
+          )}
+
           {/* Templates Collection Modal Trigger */}
           <button
             onClick={() => setIsTemplateModalOpen(true)}
@@ -1670,7 +1677,8 @@ export const PptMaker: React.FC<PptMakerProps> = ({
 
             {/* 16:9 Aspect Ratio Slide Canvas */}
             <div
-              className={`w-full min-h-[280px] sm:aspect-[16/9] rounded-2xl p-4 sm:p-10 lg:p-12 flex flex-col justify-between shadow-2xl border transition-all duration-300 relative overflow-y-auto ${theme.bgClass} ${theme.accentBorder} ${getFontFamilyClass(typography.fontFamily)}`}
+              ref={slideStageRef}
+              className={`w-full min-h-[280px] sm:aspect-[16/9] rounded-2xl p-4 sm:p-10 lg:p-12 flex flex-col justify-between shadow-2xl border transition-all duration-300 relative overflow-y-auto scroll-mt-6 ${theme.bgClass} ${theme.accentBorder} ${getFontFamilyClass(typography.fontFamily)}`}
             >
               {/* Subtle Ambient Glow */}
               <div className="absolute top-0 right-0 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />

@@ -6199,7 +6199,7 @@ app.post('/api/easy-tool', async (req: Request, res: Response) => {
             let timer: ReturnType<typeof setTimeout> | null = null;
             try {
               const timeoutP = new Promise<never>((_, rej) => {
-                timer = setTimeout(() => rej(new Error('Gemini easy-tool timeout')), 18000);
+                timer = setTimeout(() => rej(new Error('Gemini easy-tool timeout')), 10000);
               });
               const callP = client.models.generateContent({
                 model,
@@ -6234,7 +6234,7 @@ app.post('/api/easy-tool', async (req: Request, res: Response) => {
         tasks.push(
           (async () => {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 16000);
+            const timer = setTimeout(() => controller.abort(), 10000);
             try {
               const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
                 method: 'POST',
@@ -6272,7 +6272,14 @@ app.post('/api/easy-tool', async (req: Request, res: Response) => {
 
     if (tasks.length > 0) {
       try {
-        const winner = await Promise.any(tasks);
+        let globalTimer: ReturnType<typeof setTimeout> | null = null;
+        const winner = await Promise.race([
+          Promise.any(tasks),
+          new Promise<never>((_, rej) => {
+            globalTimer = setTimeout(() => rej(new Error('Easy tool global deadline')), 11000);
+          }),
+        ]);
+        if (globalTimer) clearTimeout(globalTimer);
         const rawText = winner.text;
         const items =
           tool === 'checklist'
@@ -6407,13 +6414,13 @@ Formatting Rules:
 
     if (availableKeys.length > 0) {
       const client = getAiClientForKey(availableKeys[0]);
-      for (const model of ['gemini-4-hydrogen', 'gemini-3.5-flash-lite']) {
+      for (const model of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
         tasks.push(
           (async () => {
             let timer: ReturnType<typeof setTimeout> | null = null;
             try {
               const timeoutP = new Promise<never>((_, rej) => {
-                timer = setTimeout(() => rej(new Error('Gemini document timeout')), 30000);
+                timer = setTimeout(() => rej(new Error('Gemini document timeout')), 13000);
               });
               const callP = client.models.generateContent({
                 model,
@@ -6448,7 +6455,7 @@ Formatting Rules:
         tasks.push(
           (async () => {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 28000);
+            const timer = setTimeout(() => controller.abort(), 13000);
             try {
               const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
                 method: 'POST',
@@ -6488,7 +6495,14 @@ Formatting Rules:
 
     if (tasks.length > 0) {
       try {
-        const winner = await Promise.any(tasks);
+        let globalDocTimer: ReturnType<typeof setTimeout> | null = null;
+        const winner = await Promise.race([
+          Promise.any(tasks),
+          new Promise<never>((_, rej) => {
+            globalDocTimer = setTimeout(() => rej(new Error('Document global deadline')), 14000);
+          }),
+        ]);
+        if (globalDocTimer) clearTimeout(globalDocTimer);
         finalMarkdown = winner.markdown.replace(/^```(?:markdown|md)?\s*/i, '').replace(/```\s*$/i, '').trim();
         resolvedModel = winner.model;
       } catch {
@@ -6591,18 +6605,68 @@ app.post('/api/generate-presentation', async (req: Request, res: Response) => {
         .trim();
       const firstBrace = stripped.indexOf('{');
       const lastBrace = stripped.lastIndexOf('}');
-      if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) return null;
-      const candidate = stripped.slice(firstBrace, lastBrace + 1);
-      try {
-        return JSON.parse(candidate);
-      } catch {
-        // Attempt trailing-comma cleanup
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        const candidate = stripped.slice(firstBrace, lastBrace + 1);
         try {
-          return JSON.parse(candidate.replace(/,\s*([}\]])/g, '$1'));
+          return JSON.parse(candidate);
         } catch {
-          return null;
+          try {
+            return JSON.parse(candidate.replace(/,\s*([}\]])/g, '$1'));
+          } catch {
+            // Try recovering valid slides array items below
+          }
         }
       }
+      // Recover individual complete slide JSON objects even if output truncated
+      if (firstBrace !== -1) {
+        const titleMatch = stripped.match(/"title"\s*:\s*"([^"]+)"/);
+        const slidesIdx = stripped.indexOf('"slides"');
+        if (slidesIdx !== -1) {
+          const arrayStart = stripped.indexOf('[', slidesIdx);
+          if (arrayStart !== -1) {
+            const recovered: any[] = [];
+            let depth = 0;
+            let objStart = -1;
+            let inStr = false;
+            let esc = false;
+            for (let i = arrayStart + 1; i < stripped.length; i++) {
+              const ch = stripped[i];
+              if (esc) {
+                esc = false;
+                continue;
+              }
+              if (ch === '\\' && inStr) {
+                esc = true;
+                continue;
+              }
+              if (ch === '"') {
+                inStr = !inStr;
+                continue;
+              }
+              if (inStr) continue;
+              if (ch === '{') {
+                if (depth === 0) objStart = i;
+                depth++;
+              } else if (ch === '}') {
+                depth--;
+                if (depth === 0 && objStart !== -1) {
+                  try {
+                    const obj = JSON.parse(stripped.slice(objStart, i + 1).replace(/,\s*([}\]])/g, '$1'));
+                    if (obj && obj.title) recovered.push(obj);
+                  } catch {
+                    // skip partial slide
+                  }
+                  objStart = -1;
+                }
+              }
+            }
+            if (recovered.length >= 2) {
+              return { title: titleMatch ? titleMatch[1] : cleanTopic, slides: recovered };
+            }
+          }
+        }
+      }
+      return null;
     };
 
     const getChapterDirective = (startIdx: number, batchCount: number, totalCount: number) => {
@@ -6623,24 +6687,24 @@ app.post('/api/generate-presentation', async (req: Request, res: Response) => {
     };
 
     const buildPromptForRange = (startIdx: number, batchCount: number, totalCount: number, wikiCtx: string) => `You are a world-class executive presentation architect (Gemini & ChatGPT Pro presentation quality).
-Create slides ${startIdx} through ${startIdx + batchCount - 1} (exact count: ${batchCount} slides) of a deeply detailed ${totalCount}-slide presentation deck specifically about: "${cleanTopic}".
+Create slides ${startIdx} through ${startIdx + batchCount - 1} (EXACT COUNT: ${batchCount} slides) of a deeply detailed ${totalCount}-slide presentation deck specifically about: "${cleanTopic}".
 Audience: ${audience}. Tone: ${tone}.
 Chapter Direction for Slides ${startIdx}–${startIdx + batchCount - 1}: ${getChapterDirective(startIdx, batchCount, totalCount)}
-${wikiCtx ? `Factual Reference Context on "${cleanTopic}": ${wikiCtx.slice(0, 1800)}\n` : ''}
+${wikiCtx ? `Factual Reference Context on "${cleanTopic}": ${wikiCtx.slice(0, 1400)}\n` : ''}
 
-GEMINI / CHATGPT EXECUTIVE DEPTH REQUIREMENTS:
-1. HIGH-DETAIL SUBSTANCE: Every slide must read like a McKinsey / Google Keynote / ChatGPT Pro research deck on "${cleanTopic}" — packed with real-world facts, concrete mechanisms, historical context, named examples, quantitative metrics, frameworks, and strategic trade-offs. ZERO vague filler or repetitive slides!
-2. VARIED SENTENCE ARCHITECTURE: Naturally mix crisp executive theses, bold lead-in bullet points ("Concept Name: specific mechanism, real example, and measurable impact."), compelling data callouts, thought-provoking questions, and decisive action statements tailored to the prompt.
-3. RICH MULTI-LAYOUT VARIETY across slides:
-   - Slide 1: "title" (compelling executive headline, rich 1-2 sentence subtitle, 2 framing thesis statements in "customSentences", and 3 agenda bullets).
-   - Deep-dive slides: "bullets" (4-5 detailed bullets using "Lead-In Heading: concrete insight + real example or number", plus 1 punchy takeaway in "customSentences").
-   - Comparison / Architecture / Trade-off slides: "split" ("leftColumn": {"title": "...", "points": [4 concrete points]} and "rightColumn": {"title": "...", "points": [4 concrete points]}, plus a synthesis sentence in "customSentences").
-   - Data / Benchmark slides: "metrics" (3 concrete quantitative cards in "metrics": [{"label": "...", "value": "...", "subtext": "specific analytical context"}], plus 2 interpretive bullets and a key takeaway in "customSentences").
-   - Insight / Principle slides: "quote" ("quoteText": memorable authoritative insight or real quote related to "${cleanTopic}", "quoteAuthor": attribution/source, plus 2 supporting bullets).
-   - Final slide (Slide ${totalCount}): "conclusion" (strategic roadmap, 4 concrete action steps in "bullets", and an inspiring closing takeaway in "customSentences").
-4. SPEAKER NOTES: Include 3-4 full, natural spoken sentences in "presenterNotes" for EVERY slide so the presenter can deliver it effortlessly with deeper context than what is on screen.
-5. Do NOT include any "photoUrl" or "photoCaption" fields.
-6. Return ONLY raw valid JSON matching this exact schema:
+EXECUTIVE DEPTH REQUIREMENTS:
+1. HIGH-DETAIL SUBSTANCE: Every slide must be specific to "${cleanTopic}" with concrete mechanisms, named examples, quantitative metrics, frameworks, and strategic insights. ZERO repetitive filler!
+2. EXACT COUNT: The "slides" array MUST contain ALL ${batchCount} distinct slides numbered ${startIdx} to ${startIdx + batchCount - 1}.
+3. MULTI-LAYOUT VARIETY:
+   - Slide 1: "title" (headline, subtitle, 2 framing theses in "customSentences", 3 agenda bullets).
+   - Deep-dive slides: "bullets" (3-4 concise bullets using "Lead-In: concrete insight", plus 1 punchy takeaway in "customSentences").
+   - Comparison slides: "split" ("leftColumn": {"title": "...", "points": [3 points]} and "rightColumn": {"title": "...", "points": [3 points]}).
+   - Data slides: "metrics" (3 metric cards in "metrics": [{"label": "...", "value": "...", "subtext": "..."}], plus 2 bullets).
+   - Insight slides: "quote" ("quoteText", "quoteAuthor", plus 2 bullets).
+   - Slide ${totalCount}: "conclusion" (roadmap, 3-4 action bullets, closing takeaway in "customSentences").
+4. SPEAKER NOTES: Include 2 crisp presenter sentences in "presenterNotes" for every slide.
+5. Do NOT include "photoUrl" or "photoCaption".
+6. Return ONLY raw valid JSON matching this schema:
 {
   "title": "Executive Presentation Title on ${cleanTopic}",
   "slides": [
@@ -6648,18 +6712,14 @@ GEMINI / CHATGPT EXECUTIVE DEPTH REQUIREMENTS:
       "id": "slide_${startIdx}",
       "layout": "${startIdx === 1 ? 'title' : startIdx + batchCount - 1 >= totalCount ? 'conclusion' : 'bullets'}",
       "badge": "${String(startIdx).padStart(2, '0')} / SECTION NAME",
-      "title": "Specific, High-Impact Slide Title",
-      "subtitle": "Clear analytical subtitle framing the core insight of this slide",
+      "title": "Specific Slide Title",
+      "subtitle": "Clear analytical subtitle",
       "bullets": [
-        "Core Mechanism: Detailed explanation with concrete real-world example and measurable effect.",
-        "Industry Adoption: Specific numbers, trends, or organizations leading this shift.",
-        "Key Technical/Strategic Factor: Deep insight explaining why this matters now.",
-        "Practical Implication: Concrete outcome or best practice for the audience."
+        "Core Mechanism: Concrete insight with real example.",
+        "Industry Adoption: Key benchmark or trend."
       ],
-      "customSentences": [
-        "Key Takeaway: One sharp, memorable executive insight summarizing this slide."
-      ],
-      "presenterNotes": "Three to four natural presenter sentences expanding on the evidence, real-world case study, and transition to the next slide."
+      "customSentences": ["One sharp executive takeaway."],
+      "presenterNotes": "Two natural spoken sentences for the presenter."
     }
   ]
 }`;
@@ -6668,16 +6728,16 @@ GEMINI / CHATGPT EXECUTIVE DEPTH REQUIREMENTS:
       const promptText = buildPromptForRange(startIdx, batchCount, totalCount, wikiCtx);
       const batchPromises: Promise<{ slides: any[]; title?: string; source: string }>[] = [];
 
-      // Race active Gemini models (with JSON mode, no forbidden temperature on gemini-4-hydrogen, and generous 32s budget)
+      // Race fast Gemini models with 13s deadline so proxy never drops connections
       if (availableKeys.length > 0) {
         const client = getAiClientForKey(availableKeys[0]);
-        for (const modelName of ['gemini-4-hydrogen', 'gemini-3.5-flash-lite']) {
+        for (const modelName of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
           batchPromises.push(
             (async () => {
               let timer: ReturnType<typeof setTimeout> | null = null;
               try {
                 const timeoutP = new Promise<never>((_, rej) => {
-                  timer = setTimeout(() => rej(new Error('Gemini PPT timeout')), 32000);
+                  timer = setTimeout(() => rej(new Error('Gemini PPT timeout')), 13000);
                 });
                 const apiP = client.models.generateContent({
                   model: modelName,
@@ -6708,14 +6768,14 @@ GEMINI / CHATGPT EXECUTIVE DEPTH REQUIREMENTS:
         }
       }
 
-      // Race OpenRouter high-detail models in parallel when OPENROUTER_API_KEY is configured
+      // Race OpenRouter models in parallel when configured (6000 max_tokens avoids truncating 10-slide JSON)
       if (orKeys.length > 0) {
         const orKey = orKeys[0];
         for (const orModel of ['google/gemini-2.5-flash-lite', 'openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct']) {
           batchPromises.push(
             (async () => {
               const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 26000);
+              const timer = setTimeout(() => controller.abort(), 13000);
               try {
                 const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
                   method: 'POST',
@@ -6731,12 +6791,12 @@ GEMINI / CHATGPT EXECUTIVE DEPTH REQUIREMENTS:
                     messages: [
                       {
                         role: 'system',
-                        content: 'You are an elite JSON-only executive presentation generator producing Gemini/ChatGPT-level rich slide decks. Return ONLY valid JSON without markdown fences.',
+                        content: 'You are an elite JSON-only executive presentation generator. Return ONLY valid JSON without markdown fences.',
                       },
                       { role: 'user', content: promptText },
                     ],
                     temperature: 0.45,
-                    max_tokens: 4096,
+                    max_tokens: 6000,
                   }),
                 });
                 clearTimeout(timer);
@@ -6758,30 +6818,40 @@ GEMINI / CHATGPT EXECUTIVE DEPTH REQUIREMENTS:
 
       if (batchPromises.length === 0) return null;
       try {
-        return await Promise.any(batchPromises);
+        let hardTimer: ReturnType<typeof setTimeout> | null = null;
+        const winner = await Promise.race([
+          Promise.any(batchPromises),
+          new Promise<never>((_, rej) => {
+            hardTimer = setTimeout(() => rej(new Error('Batch hard timeout')), 13500);
+          }),
+        ]);
+        if (hardTimer) clearTimeout(hardTimer);
+        return winner;
       } catch {
         return null;
       }
     };
 
-    // Wait briefly (up to 1.8s) for Wikipedia context before firing AI batches
-    await Promise.race([wikiPromise, new Promise((r) => setTimeout(r, 1800))]);
+    // Wait briefly (up to 1.2s) for Wikipedia context before firing AI batches
+    await Promise.race([wikiPromise, new Promise((r) => setTimeout(r, 1200))]);
 
     const normalizeSlide = (s: any, idx: number, total: number) => {
       const slideNum = idx + 1;
-      const layout =
+      let layout =
         s.layout && ['title', 'split', 'metrics', 'bullets', 'quote', 'conclusion'].includes(s.layout)
           ? s.layout
-          : slideNum === 1
-          ? 'title'
-          : slideNum === total
-          ? 'conclusion'
           : 'bullets';
+      if (slideNum === 1) layout = 'title';
+      if (slideNum === total && total > 2) layout = 'conclusion';
+
+      const rawBadgeLabel = typeof s.badge === 'string' && s.badge.includes('/')
+        ? s.badge.split('/').slice(1).join('/').trim()
+        : cleanTopic.slice(0, 18).toUpperCase();
 
       return {
-        id: s.id || `slide_${slideNum}_${Date.now()}`,
+        id: `slide_${slideNum}_${Date.now()}_${idx}`,
         layout,
-        badge: s.badge || `${String(slideNum).padStart(2, '0')} / ${cleanTopic.slice(0, 18).toUpperCase()}`,
+        badge: `${String(slideNum).padStart(2, '0')} / ${rawBadgeLabel || 'INSIGHT'}`,
         title: s.title || `${cleanTopic} — Section ${slideNum}`,
         subtitle: s.subtitle || undefined,
         bullets: Array.isArray(s.bullets) && s.bullets.length > 0 ? s.bullets : undefined,
@@ -6797,39 +6867,42 @@ GEMINI / CHATGPT EXECUTIVE DEPTH REQUIREMENTS:
       };
     };
 
-    // Split large decks (> 10 slides) into parallel 10-slide chapters (up to 5 chapters for 50-slide Platinum decks)
+    // Split decks into parallel 10-slide chapters (up to 5 chapters for 50 slides) with strict 14.5s overall deadline
     const batchRanges: Array<{ start: number; size: number }> = [];
     const batchMax = 10;
     for (let start = 1; start <= count; start += batchMax) {
       batchRanges.push({ start, size: Math.min(batchMax, count - start + 1) });
     }
 
-    const batchResults = await Promise.all(
-      batchRanges.map((b) => generateSlideBatchWithAI(b.start, b.size, count, wikiExtract))
-    );
+    const batchSlotResults: Array<{ slides: any[]; title?: string; source: string } | null> = new Array(batchRanges.length).fill(null);
+    await Promise.race([
+      Promise.all(
+        batchRanges.map(async (b, bIdx) => {
+          batchSlotResults[bIdx] = await generateSlideBatchWithAI(b.start, b.size, count, wikiExtract);
+        })
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, 14500)),
+    ]);
 
-    const collectedAiSlides: any[] = [];
-    let resolvedTitle = cleanTopic;
+    const fallbackDeck = generateFallbackDeck(cleanTopic, audience, tone, count, theme, wikiExtract);
+    let resolvedTitle = fallbackDeck.title;
     let resolvedSource = 'le-flou-deck-synthesizer';
+    let aiSlideHits = 0;
 
-    batchResults.forEach((br, idx) => {
-      if (br && Array.isArray(br.slides)) {
-        if (idx === 0 && br.title) resolvedTitle = br.title;
+    const finalSlides = Array.from({ length: count }, (_, globalIdx) => {
+      const bIdx = Math.floor(globalIdx / batchMax);
+      const localIdx = globalIdx % batchMax;
+      const br = batchSlotResults[bIdx];
+      if (br && Array.isArray(br.slides) && br.slides[localIdx]) {
+        if (bIdx === 0 && br.title) resolvedTitle = br.title;
         resolvedSource = br.source;
-        collectedAiSlides.push(...br.slides);
+        aiSlideHits++;
+        return normalizeSlide(br.slides[localIdx], globalIdx, count);
       }
+      return fallbackDeck.slides[globalIdx];
     });
 
-    if (collectedAiSlides.length >= 3) {
-      const fallbackDeck = generateFallbackDeck(cleanTopic, audience, tone, count, theme, wikiExtract);
-      const finalSlides =
-        collectedAiSlides.length >= count
-          ? collectedAiSlides.slice(0, count).map((s, i) => normalizeSlide(s, i, count))
-          : [
-              ...collectedAiSlides.map((s, i) => normalizeSlide(s, i, count)),
-              ...fallbackDeck.slides.slice(collectedAiSlides.length, count),
-            ];
-
+    if (aiSlideHits > 0) {
       return res.json({
         deck: {
           id: 'deck_' + Date.now(),
@@ -6844,8 +6917,7 @@ GEMINI / CHATGPT EXECUTIVE DEPTH REQUIREMENTS:
       });
     }
 
-    // Topic-Specific Dynamic Presentation Generator fallback
-    const fallbackDeck = generateFallbackDeck(cleanTopic, audience, tone, count, theme, wikiExtract);
+    // Topic-Specific Dynamic Presentation Generator fallback (exact count 3..50)
     return res.json({ deck: fallbackDeck, source: 'le-flou-deck-synthesizer' });
   } catch (err: any) {
     console.error('Error in /api/generate-presentation:', err);
@@ -7021,15 +7093,49 @@ function generateFallbackDeck(
 
   const extendedThemes = [
     'Historical Context & Evolution',
-    'Essential Terminology & Framework',
+    'Essential Terminology & Core Taxonomy',
+    'Market Drivers & Macro Shifts',
     'Stakeholder Perspectives & Roles',
-    'Case Study & Practical Example',
-    'Resource Allocation & Planning',
+    'Core System Mechanics & Workflow',
+    'Applied Case Study & Outcomes',
+    'Resource Allocation & Budgeting',
     'Quality Standards & Verification',
     'Cross-Disciplinary Connections',
     'Communication & Knowledge Sharing',
-    'Risk Awareness & Resilience',
+    'Risk Awareness & Operational Resilience',
     'Long-Term Sustainability & Impact',
+    'Architecture & Infrastructure Design',
+    'Data Governance & Reliability',
+    'Cost-Benefit & ROI Analysis',
+    'Competitive Benchmark Matrix',
+    'Adoption Barriers & Solutions',
+    'Pilot Deployment Strategy',
+    'Scaling From Prototype to Production',
+    'Leadership & Change Management',
+    'Workforce Readiness & Training',
+    'Policy, Ethics & Compliance Guardrails',
+    'Security & Privacy Foundations',
+    'Customer & User Experience Impact',
+    'Performance Measurement & KPIs',
+    'Partner & Ecosystem Collaboration',
+    'Automation & Efficiency Gains',
+    'Regional & Global Comparisons',
+    'Supply & Operational Readiness',
+    'Research Breakthroughs & Patents',
+    'Decision Frameworks & Trade-Offs',
+    'Iterative Feedback & Telemetry',
+    'Talent & Capability Building',
+    'Capital & Investment Landscape',
+    'Technical Debt & Modernization',
+    'Strategic Partnerships & Alliances',
+    'Continuous Learning Culture',
+    'Standardization & Interoperability',
+    'Disaster Recovery & Continuity',
+    'Short-Term 90-Day Execution Plan',
+    'Mid-Term 1-Year Expansion Goals',
+    'Long-Horizon 5-Year Transformation',
+    'Open Questions & Research Frontiers',
+    'Executive Governance Cadence',
   ];
 
   const layoutCycle: Array<'bullets' | 'split' | 'metrics' | 'quote'> = ['bullets', 'split', 'metrics', 'quote'];
@@ -7324,51 +7430,146 @@ Return ONLY raw valid JSON matching this exact schema:
       return null;
     };
 
+    const orKeys = getOpenRouterApiKeys(customHeaderKey);
+    const codeTasks: Promise<{
+      title: string;
+      summary: string;
+      language: string;
+      filename: string;
+      code: string;
+    }>[] = [];
+
     if (availableKeys.length > 0) {
       const client = getAiClientForKey(availableKeys[0]);
-      const models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
-      for (const modelName of models) {
-        try {
-          let timer: ReturnType<typeof setTimeout> | null = null;
-          const timeoutP = new Promise<never>((_, rej) => {
-            timer = setTimeout(() => rej(new Error('Code generation timeout')), 24000);
-          });
-          const apiP = client.models.generateContent({
-            model: modelName,
-            contents: [{ role: 'user', parts: [{ text: userMessage }] }],
-            config: {
-              systemInstruction: systemDirective,
-              responseMimeType: 'application/json',
-            },
-          });
-          const response = await Promise.race([apiP, timeoutP]);
-          if (timer) clearTimeout(timer);
-          const parsed = parseJsonResult(response?.text || '');
-          if (parsed && typeof parsed.code === 'string' && parsed.code.trim().length > 20) {
-            return res.json({
-              title: parsed.title || cleanPrompt.slice(0, 40),
-              summary: parsed.summary || 'Your source code is ready to edit and export.',
-              language: parsed.language || (isAuto ? 'python' : normalizedFramework),
-              filename: parsed.filename || targetFilename,
-              code: parsed.code,
-            });
-          }
-        } catch (err: any) {
-          console.warn(`[CodeGen] ${modelName} fallback:`, err?.message || err);
-        }
+      for (const modelName of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
+        codeTasks.push(
+          (async () => {
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            try {
+              const timeoutP = new Promise<never>((_, rej) => {
+                timer = setTimeout(() => rej(new Error('Code generation timeout')), 12000);
+              });
+              const apiP = client.models.generateContent({
+                model: modelName,
+                contents: [{ role: 'user', parts: [{ text: userMessage }] }],
+                config:
+                  modelName === 'gemini-4-hydrogen'
+                    ? {
+                        systemInstruction: systemDirective,
+                        responseMimeType: 'application/json',
+                        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                      }
+                    : {
+                        systemInstruction: systemDirective,
+                        responseMimeType: 'application/json',
+                      },
+              });
+              const response = await Promise.race([apiP, timeoutP]);
+              if (timer) clearTimeout(timer);
+              const parsed = parseJsonResult(response?.text || '');
+              if (parsed && typeof parsed.code === 'string' && parsed.code.trim().length > 20) {
+                return {
+                  title: parsed.title || cleanPrompt.slice(0, 40),
+                  summary: parsed.summary || 'Your source code is ready to edit and export.',
+                  language: parsed.language || (isAuto ? 'python' : normalizedFramework),
+                  filename: parsed.filename || targetFilename,
+                  code: parsed.code,
+                };
+              }
+              throw new Error('Empty code JSON');
+            } catch (err) {
+              if (timer) clearTimeout(timer);
+              throw err;
+            }
+          })()
+        );
       }
     }
 
-    // Clean runnable source code fallback when offline/rate-limited
+    if (orKeys.length > 0) {
+      const orKey = orKeys[0];
+      for (const orModel of ['google/gemini-2.5-flash-lite', 'openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct']) {
+        codeTasks.push(
+          (async () => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 12000);
+            try {
+              const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                method: 'POST',
+                signal: controller.signal,
+                headers: {
+                  Authorization: `Bearer ${orKey}`,
+                  'Content-Type': 'application/json',
+                  'HTTP-Referer': 'https://leflouai.com',
+                  'X-Title': 'LE FLOU AI',
+                },
+                body: JSON.stringify({
+                  model: orModel,
+                  messages: [
+                    { role: 'system', content: systemDirective },
+                    { role: 'user', content: userMessage },
+                  ],
+                  temperature: 0.25,
+                  max_tokens: 3200,
+                }),
+              });
+              clearTimeout(timer);
+              if (!orRes.ok) throw new Error(`OpenRouter ${orRes.status}`);
+              const orData: any = await orRes.json();
+              const parsed = parseJsonResult(orData?.choices?.[0]?.message?.content || '');
+              if (parsed && typeof parsed.code === 'string' && parsed.code.trim().length > 20) {
+                return {
+                  title: parsed.title || cleanPrompt.slice(0, 40),
+                  summary: parsed.summary || 'Your source code is ready to edit and export.',
+                  language: parsed.language || (isAuto ? 'python' : normalizedFramework),
+                  filename: parsed.filename || targetFilename,
+                  code: parsed.code,
+                };
+              }
+              throw new Error('Empty OpenRouter code JSON');
+            } catch (err) {
+              clearTimeout(timer);
+              throw err;
+            }
+          })()
+        );
+      }
+    }
+
+    if (codeTasks.length > 0) {
+      try {
+        let codeDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+        const winner = await Promise.race([
+          Promise.any(codeTasks),
+          new Promise<never>((_, rej) => {
+            codeDeadlineTimer = setTimeout(() => rej(new Error('CodeGen global deadline')), 13000);
+          }),
+        ]);
+        if (codeDeadlineTimer) clearTimeout(codeDeadlineTimer);
+        return res.json(winner);
+      } catch (err: any) {
+        console.warn('[CodeGen] racing fallback:', err?.message || err);
+      }
+    }
+
+    // Clean runnable source code fallback tailored to selected language when offline/rate-limited
     const safeTitle = cleanPrompt.replace(/[<>&"']/g, '').slice(0, 48) || 'Starter Program';
     const fallbackLang = isAuto ? 'python' : normalizedFramework;
-    const fallbackCode = `# ${safeTitle}\n\ndef main():\n    print("Ready to run: ${safeTitle}")\n\nif __name__ == "__main__":\n    main()\n`;
+    const fallbackFilename = LANG_FILE_MAP[fallbackLang]?.filename || 'main.py';
+    let fallbackCode = `# ${safeTitle}\n\ndef main():\n    print("Ready to run: ${safeTitle}")\n\nif __name__ == "__main__":\n    main()\n`;
+    if (fallbackLang === 'javascript' || fallbackLang === 'typescript') {
+      fallbackCode = `// ${safeTitle}\n\nexport function runTask(input: string = "${safeTitle}") {\n  console.log("Running:", input);\n  return { ok: true, task: input };\n}\n\nrunTask();\n`;
+    } else if (fallbackLang === 'java') {
+      fallbackCode = `// ${safeTitle}\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("Ready: ${safeTitle}");\n    }\n}\n`;
+    } else if (fallbackLang === 'sql') {
+      fallbackCode = `-- ${safeTitle}\nCREATE TABLE IF NOT EXISTS items (\n  id SERIAL PRIMARY KEY,\n  name TEXT NOT NULL,\n  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);\n\nSELECT * FROM items ORDER BY created_at DESC;\n`;
+    }
 
     return res.json({
       title: safeTitle,
       summary: `Built "${safeTitle}" in ${LANG_FILE_MAP[fallbackLang]?.label || fallbackLang} ready to edit and export.`,
       language: fallbackLang,
-      filename: LANG_FILE_MAP[fallbackLang]?.filename || 'main.py',
+      filename: fallbackFilename,
       code: fallbackCode,
     });
   } catch (err: any) {

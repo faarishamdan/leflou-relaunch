@@ -422,6 +422,12 @@ export default function App() {
     saveSettings(newSettings);
   };
 
+  const handleToggleAutoScroll = () => {
+    const nextValue = settings.autoScrollResponse === false;
+    handleUpdateSettings({ ...settings, autoScrollResponse: nextValue });
+    if (settings.soundEffects) playUiSound('click');
+  };
+
   const handleUpdateUser = (updated: UserProfile) => {
     setCurrentUser(updated);
     saveCurrentUser(updated);
@@ -1458,7 +1464,7 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
         isPptRequest && !containsExplicitContent(text)
           ? (async () => {
               const pptController = new AbortController();
-              const pptTimer = setTimeout(() => pptController.abort(), 16000);
+              const pptTimer = setTimeout(() => pptController.abort(), 21000);
               try {
                 const res = await fetch('/api/generate-presentation', {
                   method: 'POST',
@@ -1703,11 +1709,11 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
       let generatedDeckData = undefined;
       if (isPptRequest && !containsExplicitContent(text)) {
         const aiDeck = await pptPromise;
-        if (aiDeck && Array.isArray(aiDeck.slides) && aiDeck.slides.length >= 2) {
+        if (aiDeck && Array.isArray(aiDeck.slides) && aiDeck.slides.length >= requestedSlideCount) {
           generatedDeckData = aiDeck;
         } else {
           generatedDeckData = parseDeckFromText(assistantText, text);
-          if (!generatedDeckData || generatedDeckData.slides.length < 2) {
+          if (!generatedDeckData || generatedDeckData.slides.length < requestedSlideCount) {
             generatedDeckData = generateStructuredDeck(text, requestedSlideCount);
           }
         }
@@ -2166,6 +2172,7 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
               project={workProject}
               onChangeProject={setWorkProject}
               settings={settings}
+              onToggleAutoScroll={handleToggleAutoScroll}
               onSelectTab={handleSafeSelectTab}
               themeMode={settings.themeMode || 'dark'}
               currentUser={currentUser}
@@ -2204,6 +2211,7 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
                 }
               }}
               settings={settings}
+              onToggleAutoScroll={handleToggleAutoScroll}
               isLoading={isLoading}
               onStopGeneration={handleStopGeneration}
               guestChatCount={guestChatCount}
@@ -2242,6 +2250,8 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
                 setCurrentTab('image-studio');
               }}
               soundEffects={settings.soundEffects}
+              autoScroll={settings.autoScrollResponse !== false}
+              onToggleAutoScroll={handleToggleAutoScroll}
               currentUser={currentUser}
               onUpdateUser={handleUpdateUser}
               onOpenSubscription={(reason) => {
@@ -2259,6 +2269,8 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
               gallery={gallery}
               initialPrompt={studioPrompt}
               soundEffects={settings.soundEffects}
+              autoScroll={settings.autoScrollResponse !== false}
+              onToggleAutoScroll={handleToggleAutoScroll}
               themeMode={settings.themeMode || 'dark'}
             />
           )}
@@ -2274,6 +2286,8 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
               onSendToChat={handleSendImageToChat}
               onSaveToGallery={(item) => updateGallery([item, ...gallery])}
               soundEffects={settings.soundEffects}
+              autoScroll={settings.autoScrollResponse !== false}
+              onToggleAutoScroll={handleToggleAutoScroll}
               themeMode={settings.themeMode || 'dark'}
               onSelectTab={handleSafeSelectTab}
             />
@@ -2294,6 +2308,8 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
             <TranslatorStudio
               themeMode={settings.themeMode || 'dark'}
               soundEffects={settings.soundEffects}
+              autoScroll={settings.autoScrollResponse !== false}
+              onToggleAutoScroll={handleToggleAutoScroll}
               onSendToChat={(_translatedText: string) => {
                 setCurrentTab('chat');
               }}
@@ -2346,6 +2362,7 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
         }}
         voiceName={settings.voice}
         soundEffects={settings.soundEffects}
+        autoScroll={settings.autoScrollResponse !== false}
       />
 
       {/* Live Users & 9787537372 Joiner Notification Modal */}

@@ -356,6 +356,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
               />
             </div>
+
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="font-semibold text-slate-200">Auto-Scroll After Every Response</div>
+                <div className="text-[11px] text-slate-400">
+                  Scroll automatically to new replies in Chat, Forge, PPT, Image, Logo &amp; Translator
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.autoScrollResponse !== false}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, autoScrollResponse: e.target.checked })
+                }
+                className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+              />
+            </div>
           </div>
         </div>
 

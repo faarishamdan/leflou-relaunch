@@ -39,6 +39,7 @@ import {
   Sun,
   Moon,
   X,
+  ArrowDown,
 } from 'lucide-react';
 import { GeneratedLogoItem, UserProfile, GeneratedImageItem, CREDIT_COSTS, ViewTab } from '../types';
 import { loadSavedLogos, saveSavedLogos, loadGallery, hasUnlimitedCredits } from '../utils/storage';
@@ -53,6 +54,8 @@ interface LogoMakerProps {
   onSendToChat: (item: GeneratedImageItem) => void;
   onSaveToGallery: (item: GeneratedImageItem) => void;
   soundEffects: boolean;
+  autoScroll?: boolean;
+  onToggleAutoScroll?: () => void;
   themeMode?: 'dark' | 'light';
   onSelectTab?: (tab: ViewTab) => void;
 }
@@ -404,6 +407,8 @@ export const LogoMaker: React.FC<LogoMakerProps> = ({
   onSendToChat,
   onSaveToGallery,
   soundEffects,
+  autoScroll = true,
+  onToggleAutoScroll,
   themeMode = 'dark',
   onSelectTab,
 }) => {
@@ -480,6 +485,16 @@ export const LogoMaker: React.FC<LogoMakerProps> = ({
   const editorSectionRef = useRef<HTMLDivElement | null>(null);
   const touchStartXRef = useRef<number | null>(null);
   const cutoutDebounceTimer = useRef<any>(null);
+  const [logoResponseSeq, setLogoResponseSeq] = useState(0);
+
+  useEffect(() => {
+    if (!autoScroll || logoResponseSeq === 0) return;
+    setMobileActiveTab('preview');
+    const t = setTimeout(() => {
+      previewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [logoResponseSeq, autoScroll]);
 
   const handleSlideSubTabsLeft = () => {
     if (subTabsNavRef.current) {
@@ -1141,6 +1156,7 @@ export const LogoMaker: React.FC<LogoMakerProps> = ({
         const updatedList = [newLogo, ...savedLogos.filter((l) => l.id !== newLogo.id)].slice(0, 30);
         setSavedLogos(updatedList);
         saveSavedLogos(updatedList);
+        setLogoResponseSeq((s) => s + 1);
 
         if (deductCredits && !hasUnlimitedCredits(currentUser)) {
           const updatedUser: UserProfile = {
@@ -1155,6 +1171,7 @@ export const LogoMaker: React.FC<LogoMakerProps> = ({
       }
     } catch {
       // Fallback already handled on client
+      setLogoResponseSeq((s) => s + 1);
     } finally {
       setIsGenerating(false);
     }
@@ -1400,10 +1417,10 @@ export const LogoMaker: React.FC<LogoMakerProps> = ({
 
         {/* Header */}
         <div className={`p-4 sm:p-5 border-b ${isLight ? 'border-slate-200' : 'border-slate-800/80'}`}>
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-2.5">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <NexaLogo size="sm" showText={false} />
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h1 className="text-base sm:text-lg font-black tracking-tight">Logo Maker</h1>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
@@ -1415,6 +1432,23 @@ export const LogoMaker: React.FC<LogoMakerProps> = ({
                 </p>
               </div>
             </div>
+            {onToggleAutoScroll && (
+              <button
+                type="button"
+                onClick={onToggleAutoScroll}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer shrink-0 ${
+                  autoScroll
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                    : isLight
+                    ? 'bg-slate-100 text-slate-600 border-slate-200'
+                    : 'bg-slate-900 text-slate-400 border-slate-800'
+                }`}
+                title={`Auto-Scroll After Generation: ${autoScroll ? 'ON' : 'OFF'}`}
+              >
+                <ArrowDown className={`w-3 h-3 ${autoScroll ? 'text-emerald-400' : 'text-slate-400'}`} />
+                <span className="hidden sm:inline">{autoScroll ? 'Scroll On' : 'Scroll Off'}</span>
+              </button>
+            )}
           </div>
 
           {/* Sub-Tabs Navigation with Slide Controls */}
