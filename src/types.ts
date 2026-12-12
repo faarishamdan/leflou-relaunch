@@ -108,7 +108,7 @@ export interface Message {
   text: string;
   timestamp: number;
   images?: string[];
-  videos?: { url: string; name: string; size: string; duration?: number }[];
+  videos?: { url: string; name: string; size: string; duration?: number; dataUrl?: string }[];
   audioFiles?: { url: string; name: string; size: string; data?: string }[];
   audio?: string;
   files?: { name: string; size: string; type: string; content?: string; data?: string }[];

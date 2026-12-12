@@ -82,13 +82,17 @@ interface ChatAreaProps {
     isVoice?: boolean,
     files?: { name: string; size: string; type: string; content?: string; data?: string }[],
     answerMode?: 'large' | 'small',
-    videos?: { url: string; name: string; size: string; duration?: number }[],
-    audioFiles?: { url: string; name: string; size: string }[],
+    videos?: { url: string; name: string; size: string; duration?: number; dataUrl?: string }[],
+    audioFiles?: { url: string; name: string; size: string; data?: string }[],
     webSearch?: boolean,
     options?: {
       deepResearch?: boolean;
       thinkMode?: boolean;
       studyMode?: boolean;
+      canvasMode?: boolean;
+      codeOnly?: boolean;
+      imageMode?: boolean;
+      translatorTargetLang?: string;
       personaPrompt?: string;
     }
   ) => Promise<void>;
@@ -131,6 +135,7 @@ interface ChatAreaProps {
 
 export type ActiveChatTool =
   | 'none'
+  | 'code'
   | 'translator'
   | 'image'
   | 'deep-research'
@@ -158,9 +163,9 @@ const GEM_PERSONAS: GemPersona[] = [
     id: 'coder',
     name: 'Coding Partner',
     emoji: '💻',
-    desc: 'Senior architect for clean code & debugging',
+    desc: 'Code-only mode: runnable code with zero chatter',
     prompt:
-      'Act as a Principal Software Engineer. Write clean, modular, production-ready code with clear edge-case handling and concise explanations.',
+      'Output ONLY clean, complete, production-ready source code inside a single fenced code block. Do NOT output prompt rewrites, intro text, or prose commentary unless explicitly asked to explain.',
   },
   {
     id: 'tutor',
@@ -833,8 +838,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   });
   const [showQuickStarters, setShowQuickStarters] = useState(false);
   const [attachedImages, setAttachedImages] = useState<string[]>([]);
-  const [attachedVideos, setAttachedVideos] = useState<{ url: string; name: string; size: string; duration?: number }[]>([]);
-  const [attachedAudioFiles, setAttachedAudioFiles] = useState<{ url: string; name: string; size: string }[]>([]);
+  const [attachedVideos, setAttachedVideos] = useState<{ url: string; name: string; size: string; duration?: number; dataUrl?: string }[]>([]);
+  const [attachedAudioFiles, setAttachedAudioFiles] = useState<{ url: string; name: string; size: string; data?: string }[]>([]);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [activeTool, setActiveTool] = useState<ActiveChatTool>('none');
@@ -855,7 +860,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [currentlySpeakingId, setCurrentlySpeakingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [isEnhancing, setIsEnhancing] = useState(false);
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   const answerMode: 'large' = 'large';
   const [isProcessingFiles, setIsProcessingFiles] = useState(false);
@@ -971,6 +975,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   }, [showToolsMenu]);
 
   const getDynamicPlaceholder = () => {
+    if (activeTool === 'code') return 'Describe the script, function, UI, or program (outputs ONLY code)...';
     if (activeTool === 'translator') return `Enter text or sentences to translate into ${translatorTargetLang}...`;
     if (activeTool === 'image') return 'Describe the image, photo, or visual scene to generate...';
     if (activeTool === 'deep-research') return 'Enter any topic for a cited Deep Research executive report...';
@@ -1099,7 +1104,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         if (isVid) {
           const url = URL.createObjectURL(file);
           const sizeMb = (file.size / (1024 * 1024)).toFixed(1) + ' MB';
-          setAttachedVideos((prev) => [...prev, { url, name: file.name, size: sizeMb }]);
+          const videoDataUrl = await new Promise<string | undefined>((resolve) => {
+            if (file.size > 12_000_000) {
+              resolve(undefined);
+              return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
+            reader.onerror = () => resolve(undefined);
+            reader.readAsDataURL(file);
+          });
+          setAttachedVideos((prev) => [...prev, { url, name: file.name, size: sizeMb, dataUrl: videoDataUrl }]);
           setAttachedFiles((prev) => [
             ...prev,
             {
@@ -1123,7 +1138,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         if (isAud) {
           const url = URL.createObjectURL(file);
           const sizeMb = (file.size / (1024 * 1024)).toFixed(1) + ' MB';
-          setAttachedAudioFiles((prev) => [...prev, { url, name: file.name, size: sizeMb }]);
+          const audioDataUrl = await new Promise<string | undefined>((resolve) => {
+            if (file.size > 12_000_000) {
+              resolve(undefined);
+              return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
+            reader.onerror = () => resolve(undefined);
+            reader.readAsDataURL(file);
+          });
+          setAttachedAudioFiles((prev) => [...prev, { url, name: file.name, size: sizeMb, data: audioDataUrl }]);
           setAttachedFiles((prev) => [
             ...prev,
             {
@@ -1352,19 +1377,46 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     setAttachedAudioFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // ChatGPT Prompt Enhancer
-  const handleEnhancePrompt = () => {
-    if (!inputText.trim()) return;
-    setIsEnhancing(true);
-    if (settings.soundEffects) playUiSound('click');
+  // Direct Code-Only Generator (never rewrites input into a prompt — submits directly for pure code output)
+  const handleGenerateCodeOnly = async () => {
+    const rawInput = inputText.trim();
+    if (!rawInput || isLoading || isProcessingFiles) return;
+    if (settings.soundEffects) playUiSound('send');
 
-    setTimeout(() => {
-      const prompt = inputText.trim();
-      const enhanced = `Analyze and provide a comprehensive, step-by-step breakdown of: "${prompt}". Include concrete examples, best practices, edge cases, and high-performance code where relevant.`;
-      setInputText(enhanced);
-      setIsEnhancing(false);
-      if (settings.soundEffects) playUiSound('receive');
-    }, 350);
+    const images = [...attachedImages];
+    const files = [...attachedFiles];
+    const videos = [...attachedVideos];
+    const audioFiles = [...attachedAudioFiles];
+
+    setInputText('');
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch {
+      // ignore
+    }
+    setAttachedImages([]);
+    setAttachedFiles([]);
+    setAttachedVideos([]);
+    setAttachedAudioFiles([]);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
+
+    await onSendMessage(
+      rawInput,
+      images,
+      undefined,
+      false,
+      files,
+      'large',
+      videos,
+      audioFiles,
+      false,
+      {
+        codeOnly: true,
+        personaPrompt: activeGem.prompt || undefined,
+      }
+    );
   };
 
   const handleSubmit = async () => {
@@ -1399,20 +1451,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       text = `Please analyze this attached photo in detail: tell me what is inside the image (visual breakdown of subjects, scene, and objects) and what is written in it (transcribing all text, words, and signs).`;
     }
 
-    // Apply Active Tool Transformations (Translator, Image Gen, Deep Research, Reason, Study, Canvas)
+    // Apply Active Tool Transformations (Code Only, Translator, Image Gen, Deep Research, Reason, Study, Canvas)
+    const isCodeMode = activeTool === 'code' || activeGemId === 'coder';
     const isDeepResearch = activeTool === 'deep-research';
     const isReason = activeTool === 'reason';
     const isStudy = activeTool === 'study';
     const isCanvasMode = activeTool === 'canvas';
+    const isImageMode = activeTool === 'image';
+    const isTranslatorMode = activeTool === 'translator';
 
-    if (activeTool === 'translator') {
-      text = `Translate into ${translatorTargetLang}: "${text}". Provide accurate translation, pronunciation, vocabulary breakdown, and sample usage sentences.`;
-    } else if (activeTool === 'image') {
+    if (isTranslatorMode) {
+      text = `Translate into ${translatorTargetLang}: "${text}"`;
+    } else if (isImageMode) {
       if (!text.toLowerCase().startsWith('/image') && !text.toLowerCase().startsWith('generate')) {
         text = `Generate a high resolution photorealistic picture of ${text}`;
       }
-    } else if (isCanvasMode) {
-      text = `${text}\n\n[Canvas Mode: Provide a complete, well-structured, standalone document or code artifact ready to edit in Canvas.]`;
     }
 
     setInputText('');
@@ -1444,6 +1497,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         deepResearch: isDeepResearch,
         thinkMode: isReason,
         studyMode: isStudy,
+        canvasMode: isCanvasMode,
+        codeOnly: isCodeMode,
+        imageMode: isImageMode,
+        translatorTargetLang: isTranslatorMode ? translatorTargetLang : undefined,
         personaPrompt: activeGem.prompt || undefined,
       }
     );
@@ -1922,6 +1979,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    {activeTool === 'code' && <FileCode className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
                     {activeTool === 'translator' && <Languages className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
                     {activeTool === 'image' && <Sparkles className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />}
                     {activeTool === 'deep-research' && <Microscope className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
@@ -1931,6 +1989,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     {activeTool === 'none' && activeGemId !== 'default' && <Bot className="w-3.5 h-3.5 text-indigo-400 shrink-0" />}
 
                     <span className="font-bold truncate">
+                      {activeTool === 'code' && 'Code Only'}
                       {activeTool === 'translator' && 'Translator'}
                       {activeTool === 'image' && 'Image Gen'}
                       {activeTool === 'deep-research' && 'Deep Research'}
@@ -2170,6 +2229,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         </div>
 
                         {[
+                          { id: 'code' as ActiveChatTool, label: 'Code Only', desc: 'Pure runnable code with zero prompt/text', icon: FileCode, color: 'text-cyan-400 bg-cyan-500/15' },
                           { id: 'deep-research' as ActiveChatTool, label: 'Deep Research', desc: 'Cited live multi-source research report', icon: Microscope, color: 'text-emerald-400 bg-emerald-500/15' },
                           { id: 'reason' as ActiveChatTool, label: 'Deep Thinking', desc: 'Step-by-step math, code & logic reasoning', icon: Brain, color: 'text-cyan-400 bg-cyan-500/15' },
                           { id: 'study' as ActiveChatTool, label: 'Study & Learn', desc: 'Interactive tutor with practice quizzes', icon: BookOpen, color: 'text-amber-400 bg-amber-500/15' },
@@ -2264,6 +2324,28 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     <span className="text-[11px] font-medium">Search</span>
                   </button>
 
+                  {onToggleAutoScroll && (
+                    <button
+                      type="button"
+                      onClick={onToggleAutoScroll}
+                      className={`h-8 px-2 sm:px-2.5 rounded-full text-xs font-medium flex items-center gap-1 transition-all cursor-pointer shrink-0 ${
+                        settings.autoScrollResponse !== false
+                          ? isLight
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35'
+                          : isLight
+                          ? 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                          : 'text-teal-100/70 hover:text-white hover:bg-white/10'
+                      }`}
+                      title={`Auto-Scroll After Response: ${settings.autoScrollResponse !== false ? 'ON' : 'OFF'}`}
+                    >
+                      <ArrowDown className={`w-3.5 h-3.5 shrink-0 ${settings.autoScrollResponse !== false ? 'text-emerald-400' : ''}`} />
+                      <span className="hidden sm:inline text-[11px] font-medium">
+                        Auto-Scroll {settings.autoScrollResponse !== false ? 'On' : 'Off'}
+                      </span>
+                    </button>
+                  )}
+
                   {inputText.trim().length > 0 && (
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
@@ -2277,21 +2359,22 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   )}
                 </div>
 
-                {/* Right Controls: Enhance Prompt + Voice Mic + Live Voice Mode + Crisp White Arrow Submit */}
+                {/* Right Controls: Generate Code Only + Voice Mic + Live Voice Mode + Crisp White Arrow Submit */}
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {inputText.trim().length > 3 && (
+                  {inputText.trim().length > 2 && (
                     <button
                       type="button"
-                      onClick={handleEnhancePrompt}
-                      disabled={isEnhancing}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                      onClick={handleGenerateCodeOnly}
+                      disabled={isLoading || isProcessingFiles}
+                      className={`h-8 px-2.5 rounded-full flex items-center gap-1 text-[11px] font-semibold transition-all cursor-pointer ${
                         isLight
-                          ? 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
-                          : 'text-lime-200/85 hover:text-lime-200 hover:bg-white/10'
+                          ? 'text-slate-700 bg-slate-100 hover:bg-slate-200'
+                          : 'text-cyan-200 bg-cyan-500/15 hover:bg-cyan-500/25 ring-1 ring-cyan-400/35'
                       }`}
-                      title="Enhance prompt automatically"
+                      title="Generate ONLY runnable code (no prompt or chatter)"
                     >
-                      <Sparkles className={`w-3.5 h-3.5 ${isEnhancing ? 'animate-spin' : ''}`} />
+                      <FileCode className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Code Only</span>
                     </button>
                   )}
 
@@ -2424,7 +2507,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       if (item.prompt === '__OPEN_FORGE__') {
                         onChangeWorkspaceMode?.('work');
                       } else {
-                        onSendMessage(item.prompt);
+                        onSendMessage(
+                          item.prompt,
+                          undefined,
+                          undefined,
+                          false,
+                          undefined,
+                          'large',
+                          undefined,
+                          undefined,
+                          isWebSearchActive,
+                          { personaPrompt: activeGem.prompt || undefined }
+                        );
                       }
                     }}
                     className={`px-4 py-3 rounded-2xl border text-left text-xs transition-all cursor-pointer ${
@@ -3293,6 +3387,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                  {activeTool === 'code' && <FileCode className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
                   {activeTool === 'translator' && <Languages className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
                   {activeTool === 'image' && <Sparkles className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />}
                   {activeTool === 'deep-research' && <Microscope className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
@@ -3302,6 +3397,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   {activeTool === 'none' && activeGemId !== 'default' && <Bot className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
 
                   <span className="font-bold truncate">
+                    {activeTool === 'code' && 'Code Only'}
                     {activeTool === 'translator' && 'Translator'}
                     {activeTool === 'image' && 'Image Gen'}
                     {activeTool === 'deep-research' && 'Deep Research'}
@@ -3541,6 +3637,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       </div>
 
                       {[
+                        { id: 'code' as ActiveChatTool, label: 'Code Only', desc: 'Pure runnable code with zero prompt/text', icon: FileCode, color: 'text-cyan-400 bg-cyan-500/15' },
                         { id: 'deep-research' as ActiveChatTool, label: 'Deep Research', desc: 'Cited live multi-source research report', icon: Microscope, color: 'text-emerald-400 bg-emerald-500/15' },
                         { id: 'reason' as ActiveChatTool, label: 'Deep Thinking', desc: 'Step-by-step math, code & logic reasoning', icon: Brain, color: 'text-cyan-400 bg-cyan-500/15' },
                         { id: 'study' as ActiveChatTool, label: 'Study & Learn', desc: 'Interactive tutor with practice quizzes', icon: BookOpen, color: 'text-amber-400 bg-amber-500/15' },
@@ -3668,21 +3765,22 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 )}
               </div>
 
-              {/* Right Controls: Enhance Prompt + Voice Mic + Live Voice Mode + Send */}
+              {/* Right Controls: Generate Code Only + Voice Mic + Live Voice Mode + Send */}
               <div className="flex items-center gap-1.5 shrink-0">
-                {inputText.trim().length > 3 && !isLoading && (
+                {inputText.trim().length > 2 && !isLoading && (
                   <button
                     type="button"
-                    onClick={handleEnhancePrompt}
-                    disabled={isEnhancing}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                    onClick={handleGenerateCodeOnly}
+                    disabled={isProcessingFiles}
+                    className={`h-8 px-2.5 rounded-full flex items-center gap-1 text-[11px] font-semibold transition-all cursor-pointer ${
                       isLight
-                        ? 'text-amber-600 bg-amber-50 hover:bg-amber-100 border border-amber-200'
-                        : 'text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30'
+                        ? 'text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200'
+                        : 'text-cyan-300 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35'
                     }`}
-                    title="Enhance prompt automatically"
+                    title="Generate ONLY runnable code (no prompt or chatter)"
                   >
-                    <Sparkles className={`w-3.5 h-3.5 ${isEnhancing ? 'animate-spin' : ''}`} />
+                    <FileCode className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Code Only</span>
                   </button>
                 )}
 

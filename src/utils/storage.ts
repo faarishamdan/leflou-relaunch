@@ -549,14 +549,40 @@ export function saveSessions(sessions: ChatSession[]): void {
     return list.slice(0, maxSessions).map((s) => ({
       ...s,
       messages: s.messages.slice(-40).map((m) => {
-        if (m.generatedImage?.url?.startsWith('data:image/')) {
+        let cleaned = m;
+        if (m.videos?.some((v) => v.dataUrl)) {
+          cleaned = {
+            ...cleaned,
+            videos: m.videos.map(({ dataUrl: _d, ...vRest }) => vRest),
+          };
+        }
+        if (m.audioFiles?.some((a) => a.data)) {
+          cleaned = {
+            ...cleaned,
+            audioFiles: m.audioFiles.map(({ data: _d, ...aRest }) => aRest),
+          };
+        }
+        if (m.files?.some((f) => f.data)) {
+          cleaned = {
+            ...cleaned,
+            files: m.files.map(({ data: _d, ...fRest }) => ({
+              ...fRest,
+              content: typeof fRest.content === 'string' ? fRest.content.slice(0, 20000) : fRest.content,
+            })),
+          };
+        }
+        if (m.audio && m.audio.length > 80000) {
+          const { audio: _a, ...restAudio } = cleaned;
+          cleaned = restAudio;
+        }
+        if (cleaned.generatedImage?.url?.startsWith('data:image/')) {
           keptImages++;
           if (keptImages > maxImages) {
-            const { generatedImage, ...rest } = m;
+            const { generatedImage: _gi, ...rest } = cleaned;
             return rest;
           }
         }
-        return m;
+        return cleaned;
       }),
     }));
   };

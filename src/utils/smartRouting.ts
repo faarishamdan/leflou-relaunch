@@ -9,9 +9,9 @@ import { downloadDeckAsPptx, generateStructuredDeck } from './deckParser';
 export function detectDynamicRoute(prompt: string): DynamicRouteInfo {
   const lower = prompt.toLowerCase().trim();
 
-  // 1. Live Fact Lookup & Current Info
+  // 1. Live Fact Lookup & Current Info (only trigger web search when fresh/real-time external info is needed)
   if (
-    /\b(latest|today|current|news|price|weather|stock|score|who is|who won|release date|2025|2026|update|trending|live|search|lookup|fact check|verify|compare specs)\b/i.test(
+    /\b(latest|today|current|news|price|weather|stock|live score|score today|who won|release date|2026|update|trending|live|search|lookup|fact check|verify|compare specs)\b/i.test(
       lower
     )
   ) {
@@ -19,7 +19,7 @@ export function detectDynamicRoute(prompt: string): DynamicRouteInfo {
       id: 'fact-lookup',
       label: 'Fact Lookup & Web Search',
       systemHint:
-        'Dynamic Mode: Fact Lookup. Provide verified, accurate, up-to-date answers with crisp key facts, dates, and structured comparisons.',
+        'Dynamic Mode: Comprehensive Fact Lookup. Provide a large, thorough, verified answer with detailed background, dates, comparisons, and clear sections.',
       enableWebSearch: true,
       enableDeepThinking: false,
     };
@@ -33,9 +33,9 @@ export function detectDynamicRoute(prompt: string): DynamicRouteInfo {
   ) {
     return {
       id: 'code',
-      label: 'Code & Engineering',
+      label: 'Code Only',
       systemHint:
-        'Dynamic Mode: Software Engineering. Return clean, production-ready, well-commented code with clear usage steps and edge-case notes.',
+        'Dynamic Mode: Code Only. Output ONLY complete, clean, runnable source code inside a single fenced code block—with zero prompt text or conversational explanations unless explicitly asked to explain.',
       enableWebSearch: false,
       enableDeepThinking: true,
     };
@@ -51,7 +51,7 @@ export function detectDynamicRoute(prompt: string): DynamicRouteInfo {
       id: 'data-analysis',
       label: 'Data Analysis & Insights',
       systemHint:
-        'Dynamic Mode: Data Analyst. Present quantitative takeaways, a clean Markdown data table suitable for spreadsheet/chart export, and clear recommendations.',
+        'Dynamic Mode: Deep Data Analyst. Provide a large, thorough quantitative breakdown with a structured Markdown table, calculations, insights, and recommendations.',
       enableWebSearch: false,
       enableDeepThinking: true,
     };
@@ -67,7 +67,7 @@ export function detectDynamicRoute(prompt: string): DynamicRouteInfo {
       id: 'brainstorm',
       label: 'Brainstorm & Strategy',
       systemHint:
-        'Dynamic Mode: Creative Strategist. Generate bold, distinct, structured ideas grouped by angle, highlighting top picks and practical next steps.',
+        'Dynamic Mode: Deep Creative Strategist. Generate a rich, detailed set of distinct ideas with clear rationale, pros/cons, and execution steps.',
       enableWebSearch: false,
       enableDeepThinking: false,
     };
@@ -83,7 +83,7 @@ export function detectDynamicRoute(prompt: string): DynamicRouteInfo {
       id: 'writing',
       label: 'Co-Writing & Drafting',
       systemHint:
-        'Dynamic Mode: Editorial Co-Writer. Produce polished, natural, well-structured writing ready to refine or export immediately.',
+        'Dynamic Mode: Comprehensive Co-Writer. Deliver a large, thorough, polished piece with well-developed sections ready to use immediately.',
       enableWebSearch: false,
       enableDeepThinking: false,
     };
@@ -93,7 +93,7 @@ export function detectDynamicRoute(prompt: string): DynamicRouteInfo {
     id: 'general',
     label: 'Smart Assistant',
     systemHint:
-      'Dynamic Mode: Smart General Assistant. Give a direct, well-structured, high-signal answer.',
+      'Dynamic Mode: Comprehensive Expert. Provide a large, detailed, well-structured answer covering full context, examples, and key takeaways.',
     enableWebSearch: false,
     enableDeepThinking: false,
   };

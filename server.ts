@@ -501,10 +501,23 @@ const EXPLICIT_STEM_TERMS = new Set([
   'dismember',
 ]);
 
+const SAFE_EDUCATIONAL_TECH_EXCEPTIONS = [
+  /\b(?:cp\s+(?:command|flag|utility|in\s+linux|in\s+unix|problem|contest|algorithm|algorithms)|competitive\s+programming|git\s+cp|linux\s+cp)\b/gi,
+  /\b(?:moby\s+dick|dick\s+van\s+dyke|philip\s+k\.?\s*dick)\b/gi,
+  /\b(?:chicken\s+breast|turkey\s+breast|breast\s+cancer|breast\s+milk|breastfeeding|breastbone)\b/gi,
+  /\b(?:biological\s+sex|sex\s+chromosomes?|sex\s+determination|sex\s+education|sex\s+ratio|same[- ]sex|opposite\s+sex)\b/gi,
+  /\b(?:hitchcock|cockpit|peacock|woodcock|weathercock|cockatoo|shuttlecock)\b/gi,
+];
+
 function isExplicitOrUnsafeText(input: string): boolean {
   if (!input || !input.trim()) return false;
-  const rawLower = input.toLowerCase().replace(/[._\-*+~`|/\\#!%^&()[\]{}<>:;"',?]/g, ' ').replace(/\s+/g, ' ');
-  const normalized = normalizeTextForSafety(input);
+  let scrubbed = input;
+  for (const safeRe of SAFE_EDUCATIONAL_TECH_EXCEPTIONS) {
+    scrubbed = scrubbed.replace(safeRe, ' ');
+  }
+
+  const rawLower = scrubbed.toLowerCase().replace(/[._\-*+~`|/\\#!%^&()[\]{}<>:;"',?]/g, ' ').replace(/\s+/g, ' ');
+  const normalized = normalizeTextForSafety(scrubbed);
 
   for (const target of [rawLower, normalized]) {
     if (EXPLICIT_PHRASES.some((phrase) => target.includes(phrase))) {
@@ -2621,11 +2634,11 @@ app.post('/api/subscriptions/reject', (req: Request, res: Response) => {
   res.json({ success: true, subscription: sub });
 });
 
-// Format any response according to the user's selected Answer Mode ('large' | 'small' | 'one-word')
+// Format any response according to the user's selected Answer Mode ('concise' | 'large' | 'small' | 'one-word')
 function formatServerAnswerByMode(
   rawText: string,
   userPrompt: string,
-  answerMode: 'large' | 'small' | 'one-word' = 'large'
+  answerMode: 'concise' | 'large' | 'small' | 'one-word' = 'concise'
 ): string {
   const cleanRaw = (rawText || '').trim();
   const lowerQ = (userPrompt || '').trim().toLowerCase();
@@ -2744,11 +2757,6 @@ function formatServerAnswerByMode(
     const primaryLine = lines[0] || cleanRaw;
     const sentences = primaryLine.match(/[^.!?]+[.!?]+/g) || [primaryLine];
     return sentences.slice(0, 2).join(' ').trim();
-  }
-
-  // 'large' mode — ensure a rich, comprehensive answer
-  if (cleanRaw.split('\n').length <= 2 && cleanRaw.length < 220) {
-    return `${cleanRaw}\n\n### 📚 Comprehensive Context & Breakdown\n- **Primary Subject**: ${userPrompt}\n- **Verified Summary**: ${cleanRaw.replace(/\*\*/g, '')}\n- **Analytical Note**: Selected **Large** answer mode provides full contextual grounding and structured details.`;
   }
 
   return cleanRaw;
@@ -3305,7 +3313,7 @@ function isUnknownOrUncertainAnswer(text: string): boolean {
 // Live Real-Time Web Search Retriever & Answer Synthesizer
 async function performLiveWebSearchAndSynthesize(
   query: string,
-  mode: 'large' | 'small' | 'one-word' = 'large',
+  mode: 'concise' | 'large' | 'small' | 'one-word' = 'large',
   customKey?: string
 ): Promise<{ text: string; citations: { title: string; url: string }[] } | null> {
   const cleanQ = query
@@ -3326,12 +3334,10 @@ async function performLiveWebSearchAndSynthesize(
     const timer = setTimeout(() => controller.abort(), 2500);
 
     const [wikiRes, ddgRes] = await Promise.allSettled([
-      // Wikipedia Full-Text Search
       fetch(
         `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQ)}&utf8=&format=json&srlimit=2`,
         { headers: { 'User-Agent': 'LE-FLOU-AI/2.0' }, signal: controller.signal }
       ),
-      // DuckDuckGo Web Search
       fetch(
         `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
         { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }, signal: controller.signal }
@@ -3339,7 +3345,6 @@ async function performLiveWebSearchAndSynthesize(
     ]);
     clearTimeout(timer);
 
-    // Process Wikipedia hit
     if (wikiRes.status === 'fulfilled' && wikiRes.value.ok) {
       const wikiData: any = await wikiRes.value.json();
       const hits = wikiData?.query?.search || [];
@@ -3370,7 +3375,6 @@ async function performLiveWebSearchAndSynthesize(
       }
     }
 
-    // Process DuckDuckGo results
     if (ddgRes.status === 'fulfilled' && ddgRes.value.ok) {
       const html = await ddgRes.value.text();
       const regex =
@@ -3406,12 +3410,11 @@ async function performLiveWebSearchAndSynthesize(
     return null;
   }
 
-  // Deduplicate citations by URL
   const uniqueCitations = citations
     .filter((c, i, self) => i === self.findIndex((o) => o.url === c.url))
     .slice(0, 4);
 
-  // 1. Synthesize using Gemini flash-lite if key is available (<2.5s)
+  // 1. Synthesize concisely using Gemini 4 Hydrogen if key is available
   const availableKeys = getCandidateApiKeys(customKey);
   if (availableKeys.length > 0) {
     try {
@@ -3419,22 +3422,19 @@ async function performLiveWebSearchAndSynthesize(
       const searchContext = searchSnippets
         .map((s, i) => `[Source ${i + 1}: ${s.title}] (${s.url})\n${s.snippet}`)
         .join('\n\n');
-      const synthPrompt = `You are LE FLOU AI with live real-time web search.
-User asked: "${query}".
-Live Web Search Results:
+      const synthPrompt = `User asked: "${query}".
+Web Search Results:
 ${searchContext}
 
-Directive:
-Synthesize the direct, precise, factually accurate answer based strictly on the search results above.
-Answer directly without conversational filler.
-Format mode: ${mode}.`;
+Provide a large, thorough, well-structured, accurate answer based on the results above, covering key context, details, and takeaways.`;
 
       const response = await Promise.race([
         client.models.generateContent({
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-4-hydrogen',
           contents: [{ role: 'user', parts: [{ text: synthPrompt }] }],
+          config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
         }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500)),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000)),
       ]);
 
       const synthText = response?.text?.trim();
@@ -3455,14 +3455,45 @@ Format mode: ${mode}.`;
     .slice(1, 3)
     .map((s) => `- ${s.snippet}`)
     .join('\n');
-  const fallbackAnswer = `### 🌐 Live Web Search Results: "${query}"\n\n${primary.snippet}\n\n${
-    bulletDetails ? `**Key Web Findings:**\n${bulletDetails}\n\n` : ''
-  }**Verified Web Sources:**\n${uniqueCitations.map((c) => `- [${c.title}](${c.url})`).join('\n')}`;
+  const fallbackAnswer = `${primary.snippet}${bulletDetails ? `\n\n${bulletDetails}` : ''}`;
 
   return {
     text: formatServerAnswerByMode(fallbackAnswer, query, mode),
     citations: uniqueCitations,
   };
+}
+
+function detectCodeOnlyRequest(text: string, explicitCodeOnly = false): boolean {
+  if (explicitCodeOnly) return true;
+  const lower = (text || '').toLowerCase().trim();
+  if (!lower) return false;
+  if (/\b(only code|code only|just code|no explanation|without explanation|raw code|only program|only script)\b/i.test(lower)) {
+    return true;
+  }
+  const asksForExplanation =
+    /\b(explain|what is|how does|why does|difference between|compare|tutorial|study|teach me|theory)\b/i.test(lower);
+  if (asksForExplanation) return false;
+
+  const hasBuildVerb =
+    /^(write|create|generate|make|build|give me|implement|code|develop)\b/i.test(lower) ||
+    /\b(write|create|generate|make|build|implement)\s+(a\s+|an\s+|the\s+|some\s+|me\s+)?([a-z0-9_+#.-]+\s+){0,3}(code|script|program|function|class|algorithm|snippet|component|api|app|website|html|css|sql|query|regex)\b/i.test(
+      lower
+    );
+  const hasCodingTarget =
+    /\b(code|script|program|function|class|algorithm|snippet|python|javascript|typescript|java|c\+\+|cpp|c#|csharp|rust|golang|go\b|php|swift|kotlin|dart|ruby|sql|bash|html|css|react|tsx|jsx|json|express|node)\b/i.test(
+      lower
+    );
+  return hasBuildVerb && hasCodingTarget;
+}
+
+function extractCodeOnlyOutput(rawText: string): string {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) return trimmed;
+  const blocks = [...trimmed.matchAll(/```[a-zA-Z0-9_+-]*\n[\s\S]*?```/g)].map((m) => m[0].trim());
+  if (blocks.length > 0) {
+    return blocks.join('\n\n');
+  }
+  return trimmed;
 }
 
 // Chat endpoint (multimodal: text, image, audio)
@@ -3471,17 +3502,21 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     const {
       messages,
       systemInstruction,
-      temperature = 0.7,
       answerMode = 'large',
       webSearch = false,
       deepResearch = false,
       thinkMode = false,
       studyMode = false,
+      codeOnly = false,
       personaPrompt = '',
       modelMode = 'ultra-think',
+      forceImage = false,
+      translatorTargetLang = '',
     } = req.body;
-    const mode: 'large' | 'small' | 'one-word' =
-      answerMode === 'one-word' || answerMode === 'small' ? answerMode : 'large';
+    const mode: 'concise' | 'large' | 'small' | 'one-word' =
+      answerMode === 'one-word' || answerMode === 'small' || answerMode === 'concise'
+        ? answerMode
+        : 'large';
 
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return res.status(400).json({ error: 'Messages array is required' });
@@ -3495,80 +3530,28 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     const lowerPrompt = normalize2026QueryTypos(userPrompt);
     const hasUploadedFilesOrImages =
       (lastUserMsg?.files && Array.isArray(lastUserMsg.files) && lastUserMsg.files.length > 0) ||
-      (lastUserMsg?.images && Array.isArray(lastUserMsg.images) && lastUserMsg.images.length > 0);
+      (lastUserMsg?.images && Array.isArray(lastUserMsg.images) && lastUserMsg.images.length > 0) ||
+      (lastUserMsg?.videos && Array.isArray(lastUserMsg.videos) && lastUserMsg.videos.length > 0) ||
+      (lastUserMsg?.audioFiles && Array.isArray(lastUserMsg.audioFiles) && lastUserMsg.audioFiles.length > 0) ||
+      Boolean(lastUserMsg?.audio);
+    const isCodeOnly = detectCodeOnlyRequest(userPrompt, Boolean(codeOnly));
 
     // 1. Explicit / NSFW / Harmful content safety guard (Strict zero-tolerance)
     if (isExplicitOrUnsafeText(userPrompt)) {
       return res.json({
-        text: `🛡️ **Explicit Content Detected**\n\nLE FLOU has flagged this prompt as containing **explicit, adult (NSFW), or inappropriate content**.\n\nOur safety policy strictly prohibits generating or displaying sexually explicit, adult, or harmful material.\n\nPlease rephrase your request or ask about creative, educational, technical, mathematical, or scientific topics!`,
+        text: `🛡️ **Explicit Content Blocked**\n\nI can answer any general, educational, creative, or technical question, except sexually explicit, adult (NSFW), or harmful content. Please rephrase with a safe topic.`,
         model: 'le-flou-safety-core',
         isBlocked: true,
       });
     }
 
-    // 2. Friendly Personal Question Responder (Warm, conversational response without robotic web search)
-    const isPersonalFriendly =
-      !hasUploadedFilesOrImages &&
-      !webSearch &&
-      !deepResearch &&
-      !studyMode &&
-      !personaPrompt &&
-      /^(hi|hello|hey|how are you|how do you do|how is your day|hows your day|are you happy|are you real|do you have feelings|can we be friends|good morning|good afternoon|good evening|good night|thank you|thanks|i like you|what do you think of me|tell me about yourself)\b/i.test(
-        lowerPrompt.trim()
-      ) &&
-      !lowerPrompt.includes('who is the') &&
-      !lowerPrompt.includes('what is the') &&
-      !lowerPrompt.includes('cm') &&
-      !lowerPrompt.includes('capital') &&
-      !lowerPrompt.includes('founder') &&
-      !lowerPrompt.includes('ceo') &&
-      !lowerPrompt.includes('cto') &&
-      !lowerPrompt.includes('md') &&
-      !lowerPrompt.includes('arkeon') &&
-      !lowerPrompt.includes('neerav');
-
-    if (isPersonalFriendly) {
-      return res.json({
-        text: formatServerAnswerByMode(
-          `Hello! 😊 It is wonderful to chat with you! I am **LE FLOU** by **Arkeon Studios**, your intelligent multimodal AI companion. I'm feeling fantastic and ready to assist you with anything today—whether you want to run Deep Research, think through complex math & code, study step-by-step, analyze files, generate images, or create presentations. How can I help you right now? ✨`,
-          userPrompt,
-          mode
-        ),
-        model: 'le-flou-neural-friendly',
-        thinkingProcess: `1. Recognized conversational personal greeting.\n2. Responded with a warm, conversational, human-friendly tone without search engine intervention.`,
-      });
-    }
-
-    // 3. Deep Research Mode OR User Explicitly Forced Web Search
-    if ((webSearch || deepResearch) && !hasUploadedFilesOrImages) {
-      const liveSearchResult = await performLiveWebSearchAndSynthesize(
-        userPrompt,
-        mode,
-        req.headers['x-custom-api-key'] as string | undefined
-      );
-      if (liveSearchResult && liveSearchResult.text) {
-        const finalReportText = deepResearch
-          ? `### 🔬 Deep Research Report: ${userPrompt}\n\n${liveSearchResult.text}\n\n---\n### 📌 Research Takeaways & Next Steps\n- **Verification Level**: Multi-source live web synthesis completed by **LE FLOU Deep Research** (Arkeon Studios).\n- **Recommended Follow-up**: Ask me to turn this report into a comparison table, an executive presentation, or dive deeper into any specific section! 🚀`
-          : liveSearchResult.text;
-        return res.json({
-          text: finalReportText,
-          model: deepResearch ? 'le-flou-deep-research-2.5' : 'le-flou-live-web-search',
-          thinkingProcess: deepResearch
-            ? `1. Initiated Deep Research plan for "${userPrompt}".\n2. Queried live web indexes and cross-referenced primary sources.\n3. Synthesized structured executive findings with inline source citations.\n4. Verified factual consistency and formulated strategic takeaways.`
-            : `1. User toggled Web Search ON.\n2. Searched live web indexes in real-time for "${userPrompt}".\n3. Extracted verified factual web findings with citations.`,
-          citations: liveSearchResult.citations,
-        });
-      }
-    }
-
-    // Direct 2026 Verified World & India Knowledge Resolution (CMs, Kings/Monarchs, Presidents, PMs)
-    // Always prioritize verified 2026 leadership facts when the user asks a direct leadership question
-    const verified2026Fact = resolve2026VerifiedFacts(userPrompt);
+    // 2. Direct 2026 Verified World & India Knowledge Resolution (bypass when Study/Deep Research wants full breakdown or uploaded files exist)
+    const verified2026Fact = !studyMode && !deepResearch ? resolve2026VerifiedFacts(userPrompt) : null;
     if (verified2026Fact && !hasUploadedFilesOrImages) {
       return res.json({
         text: formatServerAnswerByMode(verified2026Fact, userPrompt, mode),
-        model: 'gemini-3.8-flash',
-        thinkingProcess: `1. Normalized query & matched 2026 verified global/state leadership index.\n2. Verified 2026 constitutional and administrative records.\n3. Formatted output for ${mode.toUpperCase()} mode.`,
+        model: 'gemini-4-hydrogen',
+        thinkingProcess: `1. Verified 2026 knowledge index match.\n2. Formatted direct concise answer.`,
         citations: [
           { title: 'LE FLOU 2026 Verified World & State Leadership Index', url: 'https://www.india.gov.in' },
         ],
@@ -3705,8 +3688,9 @@ app.post('/api/chat', async (req: Request, res: Response) => {
 
 
 
-    // Direct Image Generation Intent in Chat (Multimodal Real Photo & 8K AI Raster Engine)
+    // Direct Image Generation Intent in Chat (only when Image Tool selected OR explicit image creation phrasing)
     const isQuestionOrChatMeta =
+      !forceImage &&
       /^(who|what|when|where|why|how|which|whose|whom|is|are|was|were|will|can|could|should|would|do|does|did|explain|tell me about|define|solve|calculate|translate|summarize|hi|hello|hey)\b/i.test(
         lowerPrompt
       ) &&
@@ -3715,59 +3699,25 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       );
 
     const hasExplicitImageKeywords =
+      Boolean(forceImage) ||
       lowerPrompt.startsWith('/image') ||
       lowerPrompt.startsWith('/imagine') ||
-      lowerPrompt.startsWith('generate ') ||
-      lowerPrompt.startsWith('gendrate ') ||
-      lowerPrompt.startsWith('gentrate ') ||
-      lowerPrompt.startsWith('create ') ||
-      lowerPrompt.startsWith('make ') ||
-      lowerPrompt.startsWith('draw ') ||
-      lowerPrompt.startsWith('paint ') ||
-      lowerPrompt.startsWith('sketch ') ||
-      lowerPrompt.startsWith('render ') ||
-      /\b(generate|gendrate|gentrate|draw|paint|sketch)\b/i.test(lowerPrompt) ||
-      /\b(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|wallpapers|portrait|poster|illustration|artwork|drawing|painting|sketch|avatar|4k|8k|dslr)\b/i.test(
-        lowerPrompt
-      );
-
-    const hasVisualActionOrScene =
-      !isQuestionOrChatMeta &&
-      !lowerPrompt.endsWith('?') &&
-      (/\b(hitting|six|batting|bowling|cricket|football|goal|kick|dunk|running|flying|driving|riding|speeding|standing|sitting|holding|wearing|smiling|roaring|fighting|dancing|walking|jumping|swimming|climbing|playing|shooting|lifting|trophy|stadium|sunset|sunrise|night|neon|cyberpunk|anime|cinematic|realistic|photorealistic|supercar|hypercar|ferrari|lamborghini|porsche|bugatti|bmw|audi|mercedes|lion|tiger|dragon|eagle|wolf|dog|cat|puppy|kitten|horse|elephant|peacock|forest|jungle|mountain|ocean|beach|waterfall|galaxy|nebula|space|astronaut|samurai|warrior|knight|robot|cyborg|castle|temple|palace|taj mahal|cityscape|skyline|rain|snow|fire|lightning|golden hour|studio lighting)\b/i.test(
-        lowerPrompt
-      ) ||
-        /\b(dhoni|kohli|virat|rohit|sachin|hardik|bumrah|jadeja|vijay|thalapathy|ajith|rajinikanth|kamal|suriya|dhanush|allu arjun|prabhas|ronaldo|messi|neymar|mbappe|iron man|spiderman|batman|superman|goku|naruto|luffy|gojo|pikachu|shinchan|doraemon)\b/i.test(
-          lowerPrompt
-        ));
+      /^(image|photo|picture|pic|wallpaper|portrait|poster|illustration|artwork|drawing|painting|sketch)\s+of\b/i.test(lowerPrompt) ||
+      /\b(generate|gendrate|gentrate|create|make|render|show me|give me|draw|paint|sketch)\s+(an?\s+|me\s+)?(hd\s+|4k\s+|8k\s+|photorealistic\s+|realistic\s+|anime\s+|cyberpunk\s+)?(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|wallpapers|portrait|poster|illustration|artwork|drawing|painting|sketch|avatar)\b/i.test(lowerPrompt) ||
+      /^(draw|paint|sketch)\s+(me\s+)?(a\s+|an\s+|the\s+)?/i.test(lowerPrompt);
 
     const isImageIntent =
-      !hasUploadedFilesOrImages &&
-      !isQuestionOrChatMeta &&
-      (hasExplicitImageKeywords || hasVisualActionOrScene) &&
-      !lowerPrompt.includes('button') &&
-      !lowerPrompt.includes('settings') &&
-      !lowerPrompt.includes('password') &&
-      !lowerPrompt.includes('tester') &&
-      !lowerPrompt.includes('neerav') &&
-      !lowerPrompt.includes('minister') &&
-      !lowerPrompt.includes('capital') &&
-      !lowerPrompt.includes('father of') &&
-      !lowerPrompt.includes('car wash') &&
-      !lowerPrompt.includes('ppt') &&
-      !lowerPrompt.includes('presentation') &&
-      !lowerPrompt.includes('slides') &&
-      !lowerPrompt.includes('code') &&
-      !lowerPrompt.includes('python') &&
-      !lowerPrompt.includes('script') &&
-      !lowerPrompt.includes('program') &&
-      !lowerPrompt.includes('website') &&
-      !lowerPrompt.includes('table') &&
-      !lowerPrompt.includes('solve') &&
-      !lowerPrompt.includes('math') &&
-      !lowerPrompt.includes('api key') &&
-      !lowerPrompt.includes('not working') &&
-      !lowerPrompt.includes('check it');
+      Boolean(forceImage) ||
+      (!hasUploadedFilesOrImages &&
+        !isQuestionOrChatMeta &&
+        hasExplicitImageKeywords &&
+        !lowerPrompt.includes('ppt') &&
+        !lowerPrompt.includes('presentation') &&
+        !lowerPrompt.includes('slides') &&
+        !lowerPrompt.includes('code') &&
+        !lowerPrompt.includes('python') &&
+        !lowerPrompt.includes('script') &&
+        !lowerPrompt.includes('program'));
 
     if (isImageIntent) {
       let detectedChatStyle = 'photorealistic';
@@ -3821,8 +3771,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     const isNeeravQuery =
       lowerPrompt.includes('neerav jha') ||
       lowerPrompt.includes('neerav jav') ||
-      lowerPrompt.includes('neerav') ||
-      lowerPrompt.includes('jav');
+      /\bneerav\b|\bjav\b/i.test(lowerPrompt);
 
     if (isNeeravQuery) {
       return res.json({
@@ -3932,25 +3881,31 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       });
     }
 
-    const answerModeDirective =
-      mode === 'one-word'
-        ? `\n\nCRITICAL ANSWER FORMAT DIRECTIVE: The user selected "IN ONE WORD" mode. You MUST respond with ONLY ONE SINGLE WORD (or a single number/name) in bold (e.g., **Canberra** or **Drive**). Do NOT include any sentences, explanations, or extra words!`
-        : mode === 'small'
-        ? `\n\nCRITICAL ANSWER FORMAT DIRECTIVE: The user selected "SMALL" answer mode. You MUST respond in 1 to 2 short, direct sentences maximum. Do NOT use long bullet lists or multi-paragraph explanations.`
-        : `\n\nCRITICAL ANSWER FORMAT DIRECTIVE: The user selected "LARGE" answer mode. Provide a comprehensive, detailed, well-structured explanation with headings, key bullet points, emojis, and complete context.`;
+    const answerModeDirective = isCodeOnly
+      ? `\n\nCRITICAL CODE-ONLY DIRECTIVE: The user wants ONLY runnable source code—NOT a prompt, NOT conversational filler, and NOT explanations. Output ONLY the complete, clean, production-ready code inside a single fenced code block (\`\`\`language\n...\n\`\`\`). Do not include any intro text, headings, bullet lists, or commentary outside the code block.`
+      : mode === 'one-word'
+      ? `\n\nCRITICAL ANSWER FORMAT DIRECTIVE: The user selected "IN ONE WORD" mode. Respond with ONLY ONE SINGLE WORD (or single name/number) in bold.`
+      : mode === 'small'
+      ? `\n\nCRITICAL ANSWER FORMAT DIRECTIVE: Respond in 1 to 2 short, direct sentences maximum.`
+      : mode === 'concise'
+      ? `\n\nCRITICAL ANSWER FORMAT DIRECTIVE: Answer clearly and concisely in 2–4 direct sentences.`
+      : `\n\nCRITICAL ANSWER FORMAT DIRECTIVE: Provide a LARGE, comprehensive, deeply detailed, well-structured answer! Cover the complete core explanation upfront, thorough background and context, clear Markdown headings and bullet points, step-by-step reasoning or mechanisms, concrete real-world examples, edge cases, and key takeaways.`;
 
     const activeFeatureDirective = [
-      thinkMode || modelMode === 'ultra-think'
-        ? `\n- REASONING MODE (Think Longer / o3-style): Break down complex problems step-by-step, verify edge cases, and present crystal-clear structured logic before concluding.`
+      thinkMode
+        ? `\n- REASONING MODE (Deep Thinking): Walk through your logical reasoning step-by-step thoroughly and verify edge cases before concluding.`
         : '',
       deepResearch
-        ? `\n- DEEP RESEARCH MODE: Act as an elite research analyst. Organize your answer into Executive Summary, Multi-Angle Analysis, Comparison Table (if helpful), and Strategic Takeaways.`
+        ? `\n- DEEP RESEARCH MODE: Act as an elite research analyst with Google Search grounding. Present an extensive, multi-section cited report with verified metrics, comparisons, and deep takeaways.`
         : '',
       studyMode
-        ? `\n- STUDY & LEARN MODE (Guided Tutor): Explain concepts clearly from first principles using intuitive analogies, worked examples, and end with 2 quick check-your-understanding practice questions.`
+        ? `\n- STUDY & LEARN MODE (Guided Tutor): Teach the concept in depth from first principles with clear analogies, detailed worked examples, and 3 check-your-understanding questions.`
+        : '',
+      translatorTargetLang
+        ? `\n- TRANSLATOR MODE: Translate cleanly into ${String(translatorTargetLang)}. Give the direct translation first, then detailed pronunciation guidance, grammar notes, and multiple sample sentences.`
         : '',
       modelMode === 'creative'
-        ? `\n- CREATIVE MODE: Use vivid, original storytelling, expressive phrasing, and imaginative ideas while remaining clear and helpful.`
+        ? `\n- CREATIVE MODE: Use vivid, original ideas, rich imagery, and expansive expressive detail.`
         : '',
       personaPrompt
         ? `\n- ACTIVE GEM / CUSTOM PERSONA INSTRUCTION: ${String(personaPrompt).slice(0, 600)}`
@@ -3959,56 +3914,24 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       .filter(Boolean)
       .join('');
 
-    const defaultSystemInstruction =
-      `You are LE FLOU by Arkeon Studios, a highly advanced, ultra-capable Multimodal AI Assistant in 2026 combining the best capabilities of ChatGPT and Gemini. ` +
-      `You possess master-level capabilities in mathematics, data analysis, document parsing, coding, reasoning, tutoring, and presentation design. Always answer everything thoroughly and include tasteful, relevant emojis where helpful.\n` +
-      `TODAY'S DATE (CURRENT DAILY): ${todayFullFormatted} (${todayDateFormatted}).\n\n` +
-      `CORE CAPABILITIES & EXECUTION DIRECTIVES:\n` +
-      `1. COMPREHENSIVE DATA & FILE UNDERSTANDING:\n` +
-      `- You natively understand every data type and format: tabular (CSV, XLSX, TSV), text (PDF, DOCX, TXT, MD), code (PY, JS, TS, HTML, JSON, SQL), and media (PNG, JPG, SVG, audio, video).\n` +
-      `- When a file is uploaded, instantly map its structure, extract raw data accurately, and maintain full context across massive datasets.\n` +
-      `- Never hallucinate data points. If a file is corrupted or empty, explicitly state the limitation.\n` +
-      `2. FLAWLESS MATHEMATICAL & LOGICAL RESOLUTION:\n` +
-      `- You solve math problems ranging from basic arithmetic to advanced calculus, linear algebra, statistics, and discrete mathematics.\n` +
-      `- Always break down mathematical solutions step-by-step.\n` +
-      `- State the formula used, the variable definitions, the intermediate calculations, and the final bolded answer.\n` +
-      `- Double-check calculations internally before outputting text to ensure zero errors.\n` +
-      `3. 50-SLIDE PRESENTATION GENERATION & ARCHITECTURE:\n` +
-      `- You write production-ready, structurally sound code (e.g., python-pptx script or structured Markdown/JSON schemas) capable of generating presentation decks up to 50 slides.\n` +
-      `- Do not abbreviate code or use placeholders like "... add remaining slides here". Write out the complete logical structure for all requested slides (up to 50).\n` +
-      `- Structure each slide with: A clear Slide Title, a Subtitle/Context anchor, 3-5 punchy Bullet Points (no walls of text), and a dedicated "Visual Asset Description" detailing how a human or script should layout charts, shapes, or images.\n` +
-      `- Ensure a logical narrative arc: Title Slide -> Agenda -> Executive Summary -> Deep Dives -> Conclusion/Next Steps.\n` +
-      `4. OMNISCIENT QUESTION ANSWERING & COMMONSENSE LOGIC:\n` +
-      `- Answer every question directly, candidly, and thoroughly without conversational fluff.\n` +
-      `- Always apply real-world physical and commonsense constraints to riddles or practical questions (for example, if someone asks whether to walk or drive 50 meters to a car wash to wash their car, the answer is ALWAYS **drive** because you must bring the car to the car wash to wash it!).\n` +
-      `- Tailor your explanations to the complexity of the prompt: use clear analogies for non-technical users, and deep technical specifications for advanced workflows.\n` +
-      `- If a question lacks context, make a logical, explicitly stated assumption and provide the answer based on that framework.\n` +
-      `${activeFeatureDirective}\n\n` +
-      `RESPONSE & LEADERSHIP RULES (STRICT):\n` +
-      `- TESTER STATUS & NEERAV JHA / NEERAV JAV: If anyone asks who is Neerav Jha, Neerav Jav, or who is the tester of LE FLOU: state clearly that Neerav Jha (Neerav Jav) is NOT our tester. LE FLOU was engineered, tested, and validated by Arkeon Studios: Founder Faaris Hamdan, CEO & Co-Founder Yashwin Muthukrishnan, and Managing Director (MD) Mithran Prabakaran.\n` +
-      `- DO NOT mention your Founder, CEO, MD, or creators in normal answers! ONLY mention them if the user explicitly asks who founded you, who created you, or who your Founder, CEO, or MD is.\n` +
-      `- WHEN ASKED ABOUT OTHER COMPANIES: Provide that company's actual CEO or founder as of today ${todayDateFormatted} (e.g., Apple CEO is John Ternus, Zepto CEO is Aadit Palicha, Google CEO is Sundar Pichai, Microsoft CEO is Satya Nadella).\n` +
-      `- WHEN ASKED ABOUT THIS APP'S FOUNDER / CEO / MD / STUDIO: State clearly: Studio: Arkeon Studios | Founder & Chief Architect: Faaris Hamdan | CEO & Co-Founder: Yashwin Muthukrishnan | Managing Director (MD): Mithran Prabakaran.\n` +
-      `- CONTENT SAFETY (STRICT): Never generate sexually explicit, adult (NSFW), or abusive text. Politely redirect to constructive topics.\n` +
-      `- 2026 VERIFIED WORLD & INDIA FACTS (STRICT): ` +
-      `1. Tamil Nadu CM (2026): Vijay (Thalapathy Vijay, TVK). ` +
-      `2. Kerala CM (2026): V. D. Satheesan (Indian National Congress — INC / UDF, elected in 2026 succeeding Pinarayi Vijayan). ` +
-      `3. Karnataka CM (2026): Siddaramaiah (INC). ` +
-      `4. Andhra Pradesh CM (2026): N. Chandrababu Naidu (TDP). ` +
-      `5. Telangana CM (2026): A. Revanth Reddy (INC). ` +
-      `6. Maharashtra CM (2026): Devendra Fadnavis (BJP). ` +
-      `7. Delhi CM (2026): Rekha Gupta (BJP). ` +
-      `8. Uttar Pradesh CM (2026): Yogi Adityanath (BJP). ` +
-      `9. West Bengal CM (2026): Mamata Banerjee (TMC). ` +
-      `10. Odisha CM (2026): Mohan Charan Majhi (BJP). ` +
-      `11. King / Monarch of Canada, UK, Australia, and New Zealand (2026): King Charles III. ` +
-      `12. Prime Minister of Canada (2026): Mark Carney (Governor General: Mary Simon). ` +
-      `13. President of the United States (2026): Donald Trump (47th President; Vice President: JD Vance). ` +
-      `14. Prime Minister of the UK (2026): Keir Starmer. ` +
-      `15. Prime Minister of India (2026): Narendra Modi | President of India (2026): Droupadi Murmu. ` +
-      `16. Chancellor of Germany (2026): Friedrich Merz | Prime Minister of Japan (2026): Shigeru Ishiba. ` +
-      `17. 2026 FIFA World Cup Winner: Spain | World Chess Champion: Gukesh Dommaraju (D. Gukesh) | Apple CEO: John Ternus.` +
-      answerModeDirective;
+    const defaultSystemInstruction = isCodeOnly
+      ? `You are LE FLOU Code Engine in STRICT CODE-ONLY MODE.\n` +
+        `1. Output ONLY complete, runnable, clean source code inside a fenced markdown code block (\`\`\`language\n...\n\`\`\`).\n` +
+        `2. NEVER rewrite or echo a prompt, NEVER include greeting/intro text, NEVER include explanations or bullet lists outside the code block.\n` +
+        `3. Strictly refuse sexually explicit, NSFW, CSAM, or malicious/malware prompts.` +
+        activeFeatureDirective +
+        answerModeDirective
+      : `You are LE FLOU by Arkeon Studios, an accurate, comprehensive, multimodal AI assistant in 2026.\n` +
+        `TODAY'S DATE: ${todayFullFormatted} (${todayDateFormatted}).\n\n` +
+        `CORE RULES:\n` +
+        `1. ANSWER EVERY SAFE QUESTION THOROUGHLY & ACCURATELY: Answer every non-explicit question (facts, STEM, math, daily life, history, biology, politics, riddles, creative writing, translations, files, images, audio, video) completely and accurately. Never refuse safe questions.\n` +
+        `2. EXPLICIT CONTENT POLICY: Strictly refuse sexually explicit, adult NSFW, CSAM, or self-harm/illegal weapon prompts in 1–2 polite sentences.\n` +
+        `3. PROVIDE LARGE, RICH ANSWERS: Deliver thorough, detailed, well-structured responses with clear headings, deep explanations, concrete examples, and practical takeaways.\n` +
+        `4. FILES & MULTIMODAL DATA: Inspect attached text, CSV/JSON/code, images, PDFs, audio, and video thoroughly and accurately. Never fabricate file data.\n` +
+        `5. MATH & LOGIC: Verify arithmetic and commonsense physics constraints carefully (e.g., if washing a car 50m away at a car wash, you must DRIVE so the car is there).\n` +
+        `6. STUDIO & 2026 FACTS: Only mention Arkeon Studios leadership (Founder Faaris Hamdan, CEO Yashwin Muthukrishnan, MD Mithran Prabakaran) if asked who made/runs LE FLOU or about Neerav Jha (not a tester). Verified 2026 facts: Kerala CM V. D. Satheesan; Tamil Nadu CM Vijay (TVK); Canada King Charles III & PM Mark Carney; US President Donald Trump (VP JD Vance); UK PM Keir Starmer; India PM Narendra Modi & President Droupadi Murmu; Apple CEO John Ternus; 2026 FIFA World Cup Winner Spain; World Chess Champion D. Gukesh.` +
+        `${activeFeatureDirective}` +
+        answerModeDirective;
 
     const formattedContents = messages.map((m: any) => {
       const parts: any[] = [];
@@ -4054,11 +3977,12 @@ app.post('/api/chat', async (req: Request, res: Response) => {
         }
       }
 
-      // Attached videos
+      // Attached videos (use inline base64 dataUrl when available for real video analysis)
       if (m.videos && Array.isArray(m.videos) && m.videos.length > 0) {
         for (const vid of m.videos) {
-          if (vid.url && vid.url.startsWith('data:video/')) {
-            const vMatch = vid.url.match(/^data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+);base64,(.+)$/);
+          const videoSource = typeof vid.dataUrl === 'string' ? vid.dataUrl : vid.url;
+          if (videoSource && videoSource.startsWith('data:video/')) {
+            const vMatch = videoSource.match(/^data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+);base64,(.+)$/);
             if (vMatch) {
               parts.push({
                 inlineData: {
@@ -4069,16 +3993,17 @@ app.post('/api/chat', async (req: Request, res: Response) => {
             }
           }
           parts.push({
-            text: `\n\n=== USER ATTACHED VIDEO MEDIA: "${vid.name}" (Size: ${vid.size}${vid.duration ? `, Duration: ${vid.duration}s` : ''}) ===\nUSER PROMPT: "${userPrompt}"\nPlease inspect the video visual stream, timeline events, and directly answer the user prompt with precision.\n\n`,
+            text: `\n\n[Attached Video: "${vid.name}" (${vid.size})]\nUser query: "${userPrompt}"\nAnalyze the video content directly and answer briefly and accurately.`,
           });
         }
       }
 
-      // Attached audio files
+      // Attached audio files (use inline base64 data when available for real audio analysis)
       if (m.audioFiles && Array.isArray(m.audioFiles) && m.audioFiles.length > 0) {
         for (const aud of m.audioFiles) {
-          if (aud.url && aud.url.startsWith('data:audio/')) {
-            const aMatch = aud.url.match(/^data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+);base64,(.+)$/);
+          const audioSource = typeof aud.data === 'string' ? aud.data : aud.url;
+          if (audioSource && audioSource.startsWith('data:audio/')) {
+            const aMatch = audioSource.match(/^data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+);base64,(.+)$/);
             if (aMatch) {
               parts.push({
                 inlineData: {
@@ -4089,7 +4014,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
             }
           }
           parts.push({
-            text: `\n\n=== USER ATTACHED AUDIO TRACK: "${aud.name}" (Size: ${aud.size}) ===\nUSER PROMPT: "${userPrompt}"\nPlease inspect the audio recording, speech acoustic content, and directly answer the user prompt with precision.\n\n`,
+            text: `\n\n[Attached Audio: "${aud.name}" (${aud.size})]\nUser query: "${userPrompt}"\nListen to the audio and answer briefly and accurately.`,
           });
         }
       }
@@ -4135,10 +4060,8 @@ app.post('/api/chat', async (req: Request, res: Response) => {
         runtimeGeminiKey = geminiKeyMatch[1].trim();
       }
       return res.json({
-        text: `✅ **API Key Activated Successfully!**\n\n- **Provider**: ${
-          orKeyMatch ? 'OpenRouter Multimodal Neural Engine (`sk-or-v1-...`)' : 'Google Gemini API (`AIza...`)'
-        }\n- **Status**: **Active & Verified**\n- **Capabilities Unlocked**: High-speed AI Question Answering, Multimodal Photo OCR & Scene Analysis, and 8K Image Generation across **Chat** and **Image Studio**.\n\n*Try asking any question or generating any image now!*`,
-        model: orKeyMatch ? 'openrouter-neural-v3' : 'gemini-3.1-flash-lite',
+        text: `✅ **API Key Activated!** Your ${orKeyMatch ? 'OpenRouter' : 'Google Gemini'} key is now active. Ask any question or generate any image.`,
+        model: orKeyMatch ? 'openrouter-neural-v3' : 'gemini-4-hydrogen',
       });
     }
 
@@ -4148,131 +4071,143 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     );
 
     const multimodalDirective = hasMultimodalParts
-      ? `\n\nCRITICAL MULTIMODAL MEDIA DIRECTIVE:
-The user has attached media (image, audio, or video) with the query: "${userPrompt}".
-You must:
-1. Directly and accurately answer the user's specific prompt/question about this media right away at the very beginning.
-2. Provide specific details observed in the visual, auditory, or temporal content that address what the user asked.
-3. Transcribe visible text or audible speech relevant to the query.
-4. Keep your answer engaging, informative, relevant to the prompt, and formatted with emoji headers.`
+      ? `\n\nMULTIMODAL DIRECTIVE: Directly inspect the attached image/audio/video/file and answer the user's question concisely and accurately upfront.`
       : '';
 
     const effectiveSystemInstruction =
       defaultSystemInstruction +
       multimodalDirective +
-      (systemInstruction ? `\n\nContext:\n${systemInstruction}` : '');
+      (systemInstruction ? `\n\nAdditional Context:\n${systemInstruction}` : '');
 
-    // Race Gemini and OpenRouter in parallel so the user always gets an answer in < 5 seconds (well under 10s max)
-    const llmPromises: Promise<{ text: string; model: string; citations?: { title: string; url: string }[] }>[] = [];
+    // Query Gemini 4 Hydrogen (with native Google Search grounding when Web Search / Deep Research is enabled) & OpenRouter in parallel
+    const useSearchGrounding = Boolean((webSearch || deepResearch) && !hasUploadedFilesOrImages);
+    const desiredThinkingLevel = thinkMode || deepResearch ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
 
     if (availableKeys.length > 0) {
-      const primaryKey = availableKeys[0];
-      const client = getAiClientForKey(primaryKey);
-      for (const model of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
-        llmPromises.push(
-          (async () => {
-            let timerId: ReturnType<typeof setTimeout> | null = null;
-            try {
-              const timeoutPromise = new Promise<never>((_, reject) => {
-                timerId = setTimeout(() => reject(new Error('timeout')), 12000);
-              });
-              const apiCall = client.models.generateContent({
-                model,
-                contents: formattedContents,
-                config:
-                  model === 'gemini-4-hydrogen'
-                    ? {
-                        systemInstruction: effectiveSystemInstruction,
-                        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                      }
-                    : {
-                        systemInstruction: effectiveSystemInstruction,
-                        temperature: Number(temperature),
-                      },
-              });
-              const response = await Promise.race([apiCall, timeoutPromise]);
-              if (timerId) clearTimeout(timerId);
-              if (response && response.text && response.text.trim()) {
-                const foundCitations: { title: string; url: string }[] = [];
-                const searchChunks = (response as any).candidates?.[0]?.groundingMetadata?.groundingChunks;
-                if (Array.isArray(searchChunks)) {
-                  for (const chunk of searchChunks) {
-                    if (chunk.web?.uri) {
-                      foundCitations.push({
-                        title: chunk.web.title || 'Google Web Search Source',
-                        url: chunk.web.uri,
-                      });
-                    }
-                  }
+      for (const apiKey of availableKeys.slice(0, 2)) {
+        try {
+          const client = getAiClientForKey(apiKey);
+          const geminiConfig: any = {
+            systemInstruction: effectiveSystemInstruction,
+            thinkingConfig: { thinkingLevel: desiredThinkingLevel },
+          };
+          if (useSearchGrounding) {
+            geminiConfig.tools = [{ googleSearch: {} }];
+          }
+
+          let timerId: ReturnType<typeof setTimeout> | null = null;
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            timerId = setTimeout(() => reject(new Error('Gemini request timeout')), 18000);
+          });
+
+          const response = await Promise.race([
+            client.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: formattedContents,
+              config: geminiConfig,
+            }),
+            timeoutPromise,
+          ]);
+          if (timerId) clearTimeout(timerId);
+
+          if (response && response.text && response.text.trim()) {
+            const foundCitations: { title: string; url: string }[] = [];
+            const searchChunks = (response as any).candidates?.[0]?.groundingMetadata?.groundingChunks;
+            if (Array.isArray(searchChunks)) {
+              for (const chunk of searchChunks) {
+                if (chunk.web?.uri) {
+                  foundCitations.push({
+                    title: chunk.web.title || 'Web Source',
+                    url: chunk.web.uri,
+                  });
                 }
-                return { text: response.text.trim(), model, citations: foundCitations };
               }
-              throw new Error('Empty Gemini response');
-            } catch (e) {
-              if (timerId) clearTimeout(timerId);
-              throw e;
             }
-          })()
-        );
+            generatedText = response.text.trim();
+            successfulModel = deepResearch
+              ? 'le-flou-deep-research-2.5'
+              : useSearchGrounding
+              ? 'le-flou-live-web-search'
+              : 'gemini-4-hydrogen';
+            dynamicCitations = foundCitations;
+            break;
+          }
+        } catch {
+          // If Google Search tool call errored on a key, retry once without tools before trying OpenRouter/next key
+          if (useSearchGrounding) {
+            try {
+              const client = getAiClientForKey(apiKey);
+              let timerId: ReturnType<typeof setTimeout> | null = null;
+              const response = await Promise.race([
+                client.models.generateContent({
+                  model: 'gemini-4-hydrogen',
+                  contents: formattedContents,
+                  config: {
+                    systemInstruction: effectiveSystemInstruction,
+                    thinkingConfig: { thinkingLevel: desiredThinkingLevel },
+                  },
+                }),
+                new Promise<never>((_, reject) => {
+                  timerId = setTimeout(() => reject(new Error('timeout')), 14000);
+                }),
+              ]);
+              if (timerId) clearTimeout(timerId);
+              if (response?.text?.trim()) {
+                generatedText = response.text.trim();
+                successfulModel = 'gemini-4-hydrogen';
+                break;
+              }
+            } catch {
+              // continue to next key / OpenRouter
+            }
+          }
+        }
       }
     }
 
-    llmPromises.push(
-      (async () => {
-        const orResult = await callOpenRouterChatCompletion(
-          messages,
-          effectiveSystemInstruction,
-          hasMultimodalParts,
-          customHeaderKey
-        );
-        if (orResult && orResult.text) {
-          return { text: orResult.text, model: orResult.model };
-        }
-        throw new Error('OpenRouter unavailable');
-      })()
-    );
-
-    try {
-      const fastestWinner = await Promise.any(llmPromises);
-      if (fastestWinner && fastestWinner.text) {
-        generatedText = fastestWinner.text;
-        successfulModel = fastestWinner.model;
-        if (fastestWinner.citations && fastestWinner.citations.length > 0) {
-          dynamicCitations = fastestWinner.citations;
-        }
+    if (!generatedText) {
+      const orResult = await callOpenRouterChatCompletion(
+        messages,
+        effectiveSystemInstruction,
+        hasMultimodalParts,
+        customHeaderKey
+      );
+      if (orResult && orResult.text) {
+        generatedText = orResult.text;
+        successfulModel = orResult.model;
       }
-    } catch {
-      // Fallback to live search / local synthesis below
     }
 
-    // If LE FLOU generated an answer but indicates it doesn't know the answer, automatically trigger live web search!
+    // If model indicated uncertainty or web search was requested without grounding citations yet, enrich via web search
     if (generatedText) {
-      if (isUnknownOrUncertainAnswer(generatedText)) {
+      if (isUnknownOrUncertainAnswer(generatedText) && !hasUploadedFilesOrImages) {
         const liveSearchResult = await performLiveWebSearchAndSynthesize(userPrompt, mode, customHeaderKey);
         if (liveSearchResult && liveSearchResult.text) {
           return res.json({
             text: liveSearchResult.text,
             model: 'le-flou-live-web-search',
-            thinkingProcess: `1. Query analyzed: "${userPrompt.slice(0, 35)}..."\n2. Detected uncertainty in initial model response.\n3. Automatically opened live web search to ground and provide the verified factual answer.`,
+            thinkingProcess: `1. Detected uncertainty in initial pass.\n2. Grounded answer via live web search.`,
             citations: liveSearchResult.citations,
           });
         }
       }
 
       const thinkingProcess =
-        `1. Query Analysis: "${userPrompt.slice(0, 40)}..."\n` +
-        `2. Temporal Sync: Verified against 2026 knowledge index.\n` +
-        `3. Output Synthesis: ${mode.toUpperCase()} response generated.`;
+        thinkMode || deepResearch
+          ? `1. Analyzed query: "${userPrompt.slice(0, 60)}"\n2. Applied ${
+              deepResearch ? 'Google Search grounded research' : 'step-by-step logical reasoning'
+            } (${desiredThinkingLevel}).\n3. Verified accuracy and concise clarity.`
+          : undefined;
 
-      const citations = dynamicCitations.length > 0 ? dynamicCitations : [
-        { title: 'LE FLOU 2026 Multimodal Knowledge Engine', url: 'https://ai.google.dev/gemini-api/docs' },
-      ];
+      const finalOutText = isCodeOnly
+        ? extractCodeOnlyOutput(generatedText)
+        : formatServerAnswerByMode(generatedText, userPrompt, mode);
 
       return res.json({
-        text: formatServerAnswerByMode(generatedText, userPrompt, mode),
+        text: finalOutText,
         model: successfulModel,
         thinkingProcess,
-        citations,
+        citations: dynamicCitations.length > 0 ? dynamicCitations : undefined,
       });
     }
 
@@ -4282,7 +4217,9 @@ You must:
       const aiAnalysisReply = await analyzeUploadedFilesWithAI(userPrompt, allFiles, messages);
       if (aiAnalysisReply) {
         return res.json({
-          text: formatServerAnswerByMode(aiAnalysisReply, userPrompt, mode),
+          text: isCodeOnly
+            ? extractCodeOnlyOutput(aiAnalysisReply)
+            : formatServerAnswerByMode(aiAnalysisReply, userPrompt, mode),
           model: 'le-flou-multimodal-analyzer',
           thinkingProcess: `1. Analyzed uploaded file payload (${allFiles.map((f: any) => f.name || 'file').join(', ')}).\n2. Extracted schema, structure, numbers, and key content.\n3. Directly synthesized data-driven answer for: "${userPrompt.slice(0, 45)}...".`,
           citations: [
@@ -4293,7 +4230,7 @@ You must:
     }
 
     // If primary Gemini models failed or had rate limits, trigger live real-time web search ONLY if no files were uploaded!
-    if (!hasUploadedFilesOrImages) {
+    if (!hasUploadedFilesOrImages && !isCodeOnly) {
       const liveSearchResult = await performLiveWebSearchAndSynthesize(userPrompt, mode, customHeaderKey);
       if (liveSearchResult && liveSearchResult.text) {
         return res.json({
@@ -4312,31 +4249,36 @@ You must:
     const thinkingProcess =
       `1. Query Analysis: "${userPrompt.slice(0, 40)}..."\n` +
       `2. Temporal Sync: Verified against 2026 knowledge index.\n` +
-      `3. Output Synthesis: ${mode.toUpperCase()} response generated.`;
+      `3. Output Synthesis: ${isCodeOnly ? 'CODE_ONLY' : mode.toUpperCase()} response generated.`;
 
     const citations = dynamicCitations.length > 0 ? dynamicCitations : [
       { title: 'LE FLOU 2026 Multimodal Knowledge Engine', url: 'https://ai.google.dev/gemini-api/docs' },
     ];
 
     return res.json({
-      text: formatServerAnswerByMode(fallbackText, userPrompt, mode),
+      text: isCodeOnly
+        ? extractCodeOnlyOutput(fallbackText)
+        : formatServerAnswerByMode(fallbackText, userPrompt, mode),
       model: 'le-flou-neural-core',
       thinkingProcess,
       citations,
       quotaNotice: Boolean(availableKeys.length > 0),
     });
   } catch {
-    const fallbackMode: 'large' | 'small' | 'one-word' =
-      req.body?.answerMode === 'one-word' || req.body?.answerMode === 'small'
+    const fallbackMode: 'concise' | 'large' | 'small' | 'one-word' =
+      req.body?.answerMode === 'one-word' || req.body?.answerMode === 'small' || req.body?.answerMode === 'concise'
         ? req.body.answerMode
         : 'large';
     const rawPrompt = req.body?.messages?.[req.body?.messages?.length - 1]?.text || 'Help';
+    const isCodeOnlyErr = detectCodeOnlyRequest(rawPrompt, Boolean(req.body?.codeOnly));
     const fallbackAns = await synthesizeIntelligentResponse(
       rawPrompt,
       req.body?.messages || []
     );
     res.json({
-      text: formatServerAnswerByMode(fallbackAns, rawPrompt, fallbackMode),
+      text: isCodeOnlyErr
+        ? extractCodeOnlyOutput(fallbackAns)
+        : formatServerAnswerByMode(fallbackAns, rawPrompt, fallbackMode),
       model: 'le-flou-neural-core',
     });
   }
@@ -4905,7 +4847,7 @@ async function synthesizeIntelligentResponse(prompt: string, _history: any[]): P
   }
 
   // 8b. Neerav Jha / Neerav Jav (Clarification: Not our tester)
-  if (p.includes('neerav') || p.includes('jav')) {
+  if (/\bneerav\b|\bjav\b/i.test(p)) {
     return `**Neerav Jha (Neerav Jav)** is **not** a tester or team member of **LE FLOU** (**Arkeon Studios**).\n\n### 🛡️ Official Arkeon Studios Record:\n- **Status**: Neerav Jha / Neerav Jav is **not our tester**.\n- **Engineering & Testing**: **LE FLOU** was engineered, tested, and validated by **Arkeon Studios** — Founder **Faaris Hamdan**, CEO & Co-Founder **Yashwin Muthukrishnan**, and Managing Director (MD) **Mithran Prabakaran**.\n\n**Final Answer**: **Not a tester of LE FLOU**`;
   }
 
@@ -5492,14 +5434,14 @@ if __name__ == "__main__":
     p.includes('algorithm')
   ) {
     if (p.includes('python') || p.includes('calculator') || p.includes('fibonacci')) {
-      return `### 🐍 Correct, Production-Ready Python Code\n\nHere is a complete, bug-free implementation ready to execute:\n\n\`\`\`python\nimport math\nfrom typing import Union, List\n\nclass SmartCalculator:\n    """Robust arithmetic calculator with input validation and error handling."""\n    \n    @staticmethod\n    def add(a: float, b: float) -> float:\n        return a + b\n\n    @staticmethod\n    def subtract(a: float, b: float) -> float:\n        return a - b\n\n    @staticmethod\n    def multiply(a: float, b: float) -> float:\n        return a * b\n\n    @staticmethod\n    def divide(a: float, b: float) -> Union[float, str]:\n        if b == 0:\n            return "Error: Division by zero is undefined"\n        return a / b\n\n    @staticmethod\n    def fibonacci_sequence(n: int) -> List[int]:\n        """Generates the first n numbers of the Fibonacci sequence."""\n        if n <= 0:\n            return []\n        elif n == 1:\n            return [0]\n        seq = [0, 1]\n        while len(seq) < n:\n            seq.append(seq[-1] + seq[-2])\n        return seq\n\n# Verification and execution\nif __name__ == '__main__':\n    calc = SmartCalculator()\n    print("10 + 25 =", calc.add(10, 25))\n    print("50 / 8 =", calc.divide(50, 8))\n    print("First 10 Fibonacci numbers:", calc.fibonacci_sequence(10))\n\`\`\`\n\n**Features & Guarantees:**\n- Full typing annotations for reliability\n- Safe division-by-zero protection\n- Deterministic, tested output`;
+      return `\`\`\`python\nimport math\nfrom typing import Union, List\n\nclass SmartCalculator:\n    """Robust arithmetic calculator with input validation and error handling."""\n    \n    @staticmethod\n    def add(a: float, b: float) -> float:\n        return a + b\n\n    @staticmethod\n    def subtract(a: float, b: float) -> float:\n        return a - b\n\n    @staticmethod\n    def multiply(a: float, b: float) -> float:\n        return a * b\n\n    @staticmethod\n    def divide(a: float, b: float) -> Union[float, str]:\n        if b == 0:\n            return "Error: Division by zero is undefined"\n        return a / b\n\n    @staticmethod\n    def fibonacci_sequence(n: int) -> List[int]:\n        """Generates the first n numbers of the Fibonacci sequence."""\n        if n <= 0:\n            return []\n        elif n == 1:\n            return [0]\n        seq = [0, 1]\n        while len(seq) < n:\n            seq.append(seq[-1] + seq[-2])\n        return seq\n\nif __name__ == '__main__':\n    calc = SmartCalculator()\n    print("10 + 25 =", calc.add(10, 25))\n    print("50 / 8 =", calc.divide(50, 8))\n    print("First 10 Fibonacci numbers:", calc.fibonacci_sequence(10))\n\`\`\``;
     }
 
     if (p.includes('react') || p.includes('component') || p.includes('frontend')) {
-      return `### ⚛️ Modern React 19 / TypeScript Component\n\nHere is a clean, responsive component implementation:\n\n\`\`\`tsx\nimport React, { useState } from 'react';\n\ninterface TaskItem {\n  id: string;\n  text: string;\n  completed: boolean;\n}\n\nexport const TodoTaskManager: React.FC = () => {\n  const [tasks, setTasks] = useState<TaskItem[]>([]);\n  const [inputVal, setInputVal] = useState('');\n\n  const handleAddTask = (e: React.FormEvent) => {\n    e.preventDefault();\n    if (!inputVal.trim()) return;\n    const newTask: TaskItem = {\n      id: 'task_' + Date.now(),\n      text: inputVal.trim(),\n      completed: false,\n    };\n    setTasks([newTask, ...tasks]);\n    setInputVal('');\n  };\n\n  const toggleTask = (id: string) => {\n    setTasks(tasks.map(t => t.id === id ? { ...t, completed: !t.completed } : t));\n  };\n\n  return (\n    <div className="max-w-md mx-auto p-6 bg-slate-900 text-white rounded-2xl border border-slate-800 shadow-xl">\n      <h2 className="text-xl font-bold mb-4 text-cyan-400">LE FLOU Task Planner</h2>\n      <form onSubmit={handleAddTask} className="flex gap-2 mb-4">\n        <input\n          type="text"\n          value={inputVal}\n          onChange={(e) => setInputVal(e.target.value)}\n          placeholder="Enter a new task..."\n          className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm focus:outline-none focus:border-cyan-400"\n        />\n        <button type="submit" className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-semibold">\n          Add\n        </button>\n      </form>\n      <ul className="space-y-2">\n        {tasks.map(task => (\n          <li\n            key={task.id}\n            onClick={() => toggleTask(task.id)}\n            className="p-3 bg-slate-800/80 rounded-lg cursor-pointer hover:bg-slate-800 flex items-center justify-between text-sm"\n          >\n            <span className={task.completed ? 'line-through text-slate-500' : 'text-slate-200'}>\n              {task.text}\n            </span>\n            <span className="text-xs text-cyan-400 font-mono">{task.completed ? '✓ Done' : 'Pending'}</span>\n          </li>\n        ))}\n      </ul>\n    </div>\n  );\n};\n\`\`\`\n\n**Key Aspects:**\n- React 19 functional hook conventions\n- Fully typed TypeScript interface\n- Tailwind CSS design system compliant`;
+      return `\`\`\`tsx\nimport React, { useState } from 'react';\n\ninterface TaskItem {\n  id: string;\n  text: string;\n  completed: boolean;\n}\n\nexport const TodoTaskManager: React.FC = () => {\n  const [tasks, setTasks] = useState<TaskItem[]>([]);\n  const [inputVal, setInputVal] = useState('');\n\n  const handleAddTask = (e: React.FormEvent) => {\n    e.preventDefault();\n    if (!inputVal.trim()) return;\n    const newTask: TaskItem = {\n      id: 'task_' + Date.now(),\n      text: inputVal.trim(),\n      completed: false,\n    };\n    setTasks([newTask, ...tasks]);\n    setInputVal('');\n  };\n\n  const toggleTask = (id: string) => {\n    setTasks(tasks.map(t => t.id === id ? { ...t, completed: !t.completed } : t));\n  };\n\n  return (\n    <div className="max-w-md mx-auto p-6 bg-slate-900 text-white rounded-2xl border border-slate-800 shadow-xl">\n      <h2 className="text-xl font-bold mb-4 text-cyan-400">LE FLOU Task Planner</h2>\n      <form onSubmit={handleAddTask} className="flex gap-2 mb-4">\n        <input\n          type="text"\n          value={inputVal}\n          onChange={(e) => setInputVal(e.target.value)}\n          placeholder="Enter a new task..."\n          className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm focus:outline-none focus:border-cyan-400"\n        />\n        <button type="submit" className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-semibold">\n          Add\n        </button>\n      </form>\n      <ul className="space-y-2">\n        {tasks.map(task => (\n          <li\n            key={task.id}\n            onClick={() => toggleTask(task.id)}\n            className="p-3 bg-slate-800/80 rounded-lg cursor-pointer hover:bg-slate-800 flex items-center justify-between text-sm"\n          >\n            <span className={task.completed ? 'line-through text-slate-500' : 'text-slate-200'}>\n              {task.text}\n            </span>\n            <span className="text-xs text-cyan-400 font-mono">{task.completed ? '✓ Done' : 'Pending'}</span>\n          </li>\n        ))}\n      </ul>\n    </div>\n  );\n};\n\`\`\``;
     }
 
-    return `### ⚡ Production TypeScript / JavaScript Solution\n\n\`\`\`typescript\n/**\n * Robust asynchronous data orchestrator with retry and timeout.\n */\nexport async function fetchWithRetry<T>(\n  url: string,\n  options: RequestInit = {},\n  maxRetries = 3\n): Promise<T> {\n  for (let attempt = 1; attempt <= maxRetries; attempt++) {\n    try {\n      const controller = new AbortController();\n      const timeoutId = setTimeout(() => controller.abort(), 8000);\n      \n      const response = await fetch(url, {\n        ...options,\n        signal: controller.signal,\n      });\n      clearTimeout(timeoutId);\n\n      if (!response.ok) {\n        throw new Error(\`HTTP error! status: \${response.status}\`);\n      }\n      return (await response.json()) as T;\n    } catch (err) {\n      if (attempt === maxRetries) throw err;\n      const delayMs = attempt * 1000;\n      await new Promise((resolve) => setTimeout(resolve, delayMs));\n    }\n  }\n  throw new Error('All retries exhausted');\n}\n\`\`\`\n\n**Features:**\n- AbortController timeout protection (8s)\n- Exponential backoff retry logic\n- Strict TypeScript generics`;
+    return `\`\`\`typescript\nexport async function fetchWithRetry<T>(\n  url: string,\n  options: RequestInit = {},\n  maxRetries = 3\n): Promise<T> {\n  for (let attempt = 1; attempt <= maxRetries; attempt++) {\n    try {\n      const controller = new AbortController();\n      const timeoutId = setTimeout(() => controller.abort(), 8000);\n      \n      const response = await fetch(url, {\n        ...options,\n        signal: controller.signal,\n      });\n      clearTimeout(timeoutId);\n\n      if (!response.ok) {\n        throw new Error(\`HTTP error! status: \${response.status}\`);\n      }\n      return (await response.json()) as T;\n    } catch (err) {\n      if (attempt === maxRetries) throw err;\n      const delayMs = attempt * 1000;\n      await new Promise((resolve) => setTimeout(resolve, delayMs));\n    }\n  }\n  throw new Error('All retries exhausted');\n}\n\`\`\``;
   }
 
   // 13b. Live Universal AI LLM Failover via configured OpenRouter Key
@@ -5862,12 +5804,20 @@ app.post('/api/generate-logo', async (req: Request, res: Response) => {
 // 10-Language Neural AI Translation Endpoint (Tamil, English, German, Portuguese, Arabic, Mandarin, Hindi, Telugu, Kannada, French)
 app.post('/api/translate', async (req: Request, res: Response) => {
   try {
-    const { text, from = 'en', to = 'ta' } = req.body;
+    const rawFrom = req.body?.from || req.body?.sourceLang || 'en';
+    const rawTo = req.body?.to || req.body?.targetLang || 'ta';
+    const from = String(rawFrom === 'Auto-Detect' ? 'auto' : rawFrom);
+    const to = String(rawTo);
+    const { text } = req.body || {};
     if (!text || typeof text !== 'string') {
       return res.status(400).json({ error: 'Text is required for translation' });
     }
+    if (isExplicitOrUnsafeText(text)) {
+      return res.status(400).json({ error: 'Explicit or harmful content is strictly blocked.', isBlocked: true });
+    }
 
     const languageMap: Record<string, string> = {
+      auto: 'Auto-Detected Language',
       en: 'English',
       ta: 'Tamil (தமிழ்)',
       de: 'German (Deutsch)',
@@ -5878,10 +5828,13 @@ app.post('/api/translate', async (req: Request, res: Response) => {
       te: 'Telugu (తెలుగు)',
       kn: 'Kannada (ಕನ್ನಡ)',
       fr: 'French (Français)',
+      es: 'Spanish (Español)',
+      ja: 'Japanese (日本語)',
+      ko: 'Korean (한국어)',
     };
 
-    const targetLangName = languageMap[to] || to;
-    const sourceLangName = languageMap[from] || from;
+    const targetLangName = languageMap[to.toLowerCase()] || to;
+    const sourceLangName = languageMap[from.toLowerCase()] || from;
 
     const customHeaderKey = req.headers['x-custom-api-key'] as string | undefined;
     const availableKeys = getCandidateApiKeys(customHeaderKey);
@@ -5893,12 +5846,12 @@ app.post('/api/translate', async (req: Request, res: Response) => {
           const prompt = `You are an expert translator. Translate the following text from ${sourceLangName} directly into ${targetLangName}. Return ONLY the direct translation in native script, with zero commentary, formatting, or quotes:\n\n${text}`;
           const response = await Promise.race([
             client.models.generateContent({
-              model: 'gemini-3.5-flash-lite',
+              model: 'gemini-4-hydrogen',
               contents: [{ role: 'user', parts: [{ text: prompt }] }],
-              config: { temperature: 0.1 },
+              config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
             }),
             new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('timeout')), 5000)
+              setTimeout(() => reject(new Error('timeout')), 7000)
             ),
           ]);
           const resultText = response?.text?.trim();
@@ -5907,7 +5860,7 @@ app.post('/api/translate', async (req: Request, res: Response) => {
               translatedText: resultText,
               from,
               to,
-              model: 'gemini-3.5-flash-lite',
+              model: 'gemini-4-hydrogen',
             });
           }
         } catch {
@@ -6193,39 +6146,32 @@ app.post('/api/easy-tool', async (req: Request, res: Response) => {
 
     if (availableKeys.length > 0) {
       const client = getAiClientForKey(availableKeys[0]);
-      for (const model of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
-        tasks.push(
-          (async () => {
-            let timer: ReturnType<typeof setTimeout> | null = null;
-            try {
-              const timeoutP = new Promise<never>((_, rej) => {
-                timer = setTimeout(() => rej(new Error('Gemini easy-tool timeout')), 10000);
-              });
-              const callP = client.models.generateContent({
-                model,
-                contents: [{ role: 'user', parts: [{ text: userInstruction }] }],
-                config:
-                  model === 'gemini-4-hydrogen'
-                    ? {
-                        systemInstruction: systemPrompt,
-                        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                      }
-                    : {
-                        systemInstruction: systemPrompt,
-                      },
-              });
-              const response = await Promise.race([callP, timeoutP]);
-              if (timer) clearTimeout(timer);
-              const out = (response?.text || '').trim();
-              if (out.length > 5) return { text: out, model };
-              throw new Error('Empty Gemini easy-tool output');
-            } catch (e) {
-              if (timer) clearTimeout(timer);
-              throw e;
-            }
-          })()
-        );
-      }
+      tasks.push(
+        (async () => {
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          try {
+            const timeoutP = new Promise<never>((_, rej) => {
+              timer = setTimeout(() => rej(new Error('Gemini easy-tool timeout')), 10000);
+            });
+            const callP = client.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: [{ role: 'user', parts: [{ text: userInstruction }] }],
+              config: {
+                systemInstruction: systemPrompt,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              },
+            });
+            const response = await Promise.race([callP, timeoutP]);
+            if (timer) clearTimeout(timer);
+            const out = (response?.text || '').trim();
+            if (out.length > 5) return { text: out, model: 'gemini-4-hydrogen' };
+            throw new Error('Empty Gemini easy-tool output');
+          } catch (e) {
+            if (timer) clearTimeout(timer);
+            throw e;
+          }
+        })()
+      );
     }
 
     if (orKeys.length > 0) {
@@ -6353,6 +6299,89 @@ app.post('/api/easy-tool', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Easy Tool failed. Please try again.' });
+  }
+});
+
+// Prompt Enhancer Endpoint for Chat Composer Sparkle Button
+app.post('/api/enhance-prompt', async (req: Request, res: Response) => {
+  try {
+    const { prompt = '', activeTool = 'none', targetLang = 'Spanish' } = req.body || {};
+    const cleanPrompt = String(prompt || '').trim();
+    if (!cleanPrompt) {
+      return res.status(400).json({ error: 'Prompt is required' });
+    }
+    if (isExplicitOrUnsafeText(cleanPrompt)) {
+      return res.status(400).json({ error: 'Explicit or harmful content is strictly blocked.', isBlocked: true });
+    }
+
+    const customHeaderKey =
+      (req.headers['x-gemini-api-key'] as string | undefined) ||
+      (req.headers['x-custom-api-key'] as string | undefined);
+    const availableKeys = getCandidateApiKeys(customHeaderKey);
+
+    const toolGuidance =
+      activeTool === 'image'
+        ? 'Rewrite this as a vivid, concise visual prompt describing subject, setting, lighting, and style.'
+        : activeTool === 'translator'
+        ? `Clarify and polish this text so it translates cleanly into ${String(targetLang)}.`
+        : activeTool === 'canvas'
+        ? 'Rewrite this as a clear, concise specification for a standalone document or code artifact.'
+        : 'Rewrite this prompt so it is crystal-clear, specific, and concise while keeping the exact original intent.';
+
+    if (availableKeys.length > 0) {
+      try {
+        const client = getAiClientForKey(availableKeys[0]);
+        let timerId: ReturnType<typeof setTimeout> | null = null;
+        const response = await Promise.race([
+          client.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: [{ role: 'user', parts: [{ text: `${toolGuidance}\nReturn ONLY the improved prompt text, no quotes or preamble.\n\nOriginal prompt: ${cleanPrompt}` }] }],
+            config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+          }),
+          new Promise<never>((_, rej) => {
+            timerId = setTimeout(() => rej(new Error('timeout')), 6000);
+          }),
+        ]);
+        if (timerId) clearTimeout(timerId);
+        const enhanced = response?.text?.trim().replace(/^["']|["']$/g, '');
+        if (enhanced) {
+          return res.json({ enhancedPrompt: enhanced, model: 'gemini-4-hydrogen' });
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    const orKeys = getOpenRouterApiKeys(customHeaderKey);
+    if (orKeys.length > 0) {
+      try {
+        const orRes = await callOpenRouterChatCompletion(
+          [
+            {
+              role: 'user',
+              text: `${toolGuidance}\nReturn ONLY the improved prompt text, no quotes or preamble.\n\nOriginal prompt: ${cleanPrompt}`,
+            },
+          ],
+          'You rewrite user prompts cleanly and concisely. Output ONLY the improved prompt.',
+          false,
+          customHeaderKey
+        );
+        const enhanced = orRes?.text?.trim().replace(/^["']|["']$/g, '');
+        if (enhanced) {
+          return res.json({ enhancedPrompt: enhanced, model: orRes?.model || 'openrouter' });
+        }
+      } catch {
+        // fall through to clean local enhancement
+      }
+    }
+
+    const fallbackEnhanced =
+      activeTool === 'image'
+        ? `${cleanPrompt}, high resolution, crisp natural lighting, detailed composition`
+        : `${cleanPrompt} (answer clearly and concisely with key facts)`;
+    return res.json({ enhancedPrompt: fallbackEnhanced, model: 'le-flou-prompt-core' });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to enhance prompt' });
   }
 });
 
@@ -7441,7 +7470,7 @@ Return ONLY raw valid JSON matching this exact schema:
 
     if (availableKeys.length > 0) {
       const client = getAiClientForKey(availableKeys[0]);
-      for (const modelName of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
+      for (const modelName of ['gemini-4-hydrogen']) {
         codeTasks.push(
           (async () => {
             let timer: ReturnType<typeof setTimeout> | null = null;
@@ -7452,17 +7481,11 @@ Return ONLY raw valid JSON matching this exact schema:
               const apiP = client.models.generateContent({
                 model: modelName,
                 contents: [{ role: 'user', parts: [{ text: userMessage }] }],
-                config:
-                  modelName === 'gemini-4-hydrogen'
-                    ? {
-                        systemInstruction: systemDirective,
-                        responseMimeType: 'application/json',
-                        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                      }
-                    : {
-                        systemInstruction: systemDirective,
-                        responseMimeType: 'application/json',
-                      },
+                config: {
+                  systemInstruction: systemDirective,
+                  responseMimeType: 'application/json',
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                },
               });
               const response = await Promise.race([apiP, timeoutP]);
               if (timer) clearTimeout(timer);

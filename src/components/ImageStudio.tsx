@@ -177,15 +177,50 @@ const EXPLICIT_STUDIO_STEMS = new Set([
   'masturbat', 'defecat', 'urina', 'ejaculat', 'excret', 'dismember',
 ]);
 
+const SAFE_EDUCATIONAL_TECH_PHRASES = [
+  /\bmoby\s+dick\b/gi,
+  /\bdick\s+van\s+dyke\b/gi,
+  /\bphilip\s+k\.?\s*dick\b/gi,
+  /\bcharles\s+dickens\b/gi,
+  /\bchicken\s+breast\b/gi,
+  /\bbreast\s+cancer\b/gi,
+  /\bbreastfeeding\b/gi,
+  /\bbiological\s+sex\b/gi,
+  /\bsex\s+education\b/gi,
+  /\bsex\s+chromosomes?\b/gi,
+  /\bsex\s+ratio\b/gi,
+  /\bsame[\s-]sex\b/gi,
+  /\bcp\s+command\b/gi,
+  /\blinux\s+cp\b/gi,
+  /\bunix\s+cp\b/gi,
+  /\bcp\s+utility\b/gi,
+  /\bcp\s+syntax\b/gi,
+  /\bcompetitive\s+programming\b/gi,
+  /\bcockpit\b/gi,
+  /\bpeacock\b/gi,
+  /\bcockatoo\b/gi,
+];
+
 export function containsExplicitContent(input: string): boolean {
   if (!input || !input.trim()) return false;
-  const rawLower = input
+
+  let sanitizedInput = input;
+  for (const safeRe of SAFE_EDUCATIONAL_TECH_PHRASES) {
+    sanitizedInput = sanitizedInput.replace(safeRe, ' ');
+  }
+
+  // Allow Linux `cp` file-copy flag/command queries, while keeping CSAM `cp` blocked elsewhere
+  if (/\bcp\b/i.test(sanitizedInput) && /\b(linux|unix|bash|shell|terminal|command|directory|folder|copy|mv|rm|ls|mkdir|file|syntax|flag|options?)\b/i.test(input)) {
+    sanitizedInput = sanitizedInput.replace(/\bcp\b/gi, ' ');
+  }
+
+  const rawLower = sanitizedInput
     .toLowerCase()
     .replace(/[._\-*+~`|/\\#!%^&()[\]{}<>:;"',?]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  const leetCollapsed = input
+  const leetCollapsed = sanitizedInput
     .toLowerCase()
     .replace(/0/g, 'o')
     .replace(/1/g, 'i')

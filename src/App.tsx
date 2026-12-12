@@ -577,42 +577,16 @@ export default function App() {
     if (settings.soundEffects) playUiSound('click');
   };
 
-  // Check if prompt is requesting real image, photo, or visual scene generation
-  const isImageRequest = (text: string): boolean => {
+  // Check if prompt is requesting image/photo generation (or explicitly triggered via Image tool)
+  const isImageRequest = (text: string, forceImage?: boolean): boolean => {
+    if (forceImage) return true;
     const lower = text.toLowerCase().trim();
 
-    // Negative guard: if user is discussing app UI, PPT, mobile, errors, voice, or factual queries, do NOT generate image
+    // Negative guard: if user is discussing app UI, PPT, code, errors, or factual queries, do NOT generate image
     if (
-      lower.includes('button') ||
-      lower.includes('ppt') ||
-      lower.includes('voice') ||
-      lower.includes('audio') ||
-      lower.includes('mobile') ||
-      lower.includes('phone') ||
-      lower.includes('settings') ||
-      lower.includes('password') ||
-      lower.includes('error') ||
-      lower.includes('tester') ||
-      lower.includes('neerav') ||
-      lower.includes('minister') ||
-      lower.includes('capital') ||
-      lower.includes('father of') ||
-      lower.includes('car wash') ||
-      lower.includes('dont show') ||
-      lower.includes('not want') ||
-      lower.includes('presentation') ||
-      lower.includes('slides') ||
-      lower.includes('code') ||
-      lower.includes('python') ||
-      lower.includes('script') ||
-      lower.includes('program') ||
-      lower.includes('website') ||
-      lower.includes('table') ||
-      lower.includes('solve') ||
-      lower.includes('math') ||
-      lower.includes('api key') ||
-      lower.includes('not working') ||
-      lower.includes('check it')
+      /\b(button|ppt|pptx|powerpoint|presentation|slides|voice|audio|mobile|phone|settings|password|error|code|python|script|program|website|table|solve|math|api key|not working|check it)\b/i.test(
+        lower
+      )
     ) {
       return false;
     }
@@ -621,39 +595,23 @@ export default function App() {
       /^(who|what|when|where|why|how|which|whose|whom|is|are|was|were|will|can|could|should|would|do|does|did|explain|tell me about|define|solve|calculate|translate|summarize|hi|hello|hey)\b/i.test(
         lower
       ) &&
-      !/\b(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|draw|paint|sketch|gendrate|gentrate|generate)\b/i.test(
-        lower
-      );
+      !/\b(generate|gendrate|gentrate|draw|paint|sketch|render)\b/i.test(lower);
 
     if (isQuestionOrChatMeta) return false;
 
     const hasExplicitImageKeywords =
       lower.startsWith('/image') ||
       lower.startsWith('/imagine') ||
-      lower.startsWith('generate ') ||
-      lower.startsWith('gendrate ') ||
-      lower.startsWith('gentrate ') ||
-      lower.startsWith('create ') ||
-      lower.startsWith('make ') ||
-      lower.startsWith('draw ') ||
-      lower.startsWith('paint ') ||
-      lower.startsWith('sketch ') ||
-      lower.startsWith('render ') ||
-      /\b(generate|gendrate|gentrate|draw|paint|sketch)\b/i.test(lower) ||
-      /\b(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|wallpapers|portrait|poster|illustration|artwork|drawing|painting|sketch|avatar|4k|8k|dslr)\b/i.test(
-        lower
-      );
-
-    const hasVisualActionOrScene =
-      !lower.endsWith('?') &&
-      (/\b(hitting|six|sixer|helicopter shot|batting|bowling|cricket|football|goal|kick|dunk|running|flying|driving|riding|speeding|standing|sitting|holding|wearing|smiling|roaring|fighting|dancing|walking|jumping|swimming|climbing|playing|shooting|lifting|trophy|stadium|sunset|sunrise|night|neon|cyberpunk|anime|cinematic|realistic|photorealistic|tesla|roadster|rodster|cybertruck|supercar|hypercar|sports car|ferrari|lamborghini|porsche|bugatti|bmw|audi|mercedes|mustang|corvette|rolls royce|mclaren|formula 1|f1|superbike|ducati|lion|tiger|dragon|eagle|wolf|dog|cat|puppy|kitten|horse|elephant|peacock|forest|jungle|mountain|ocean|beach|waterfall|galaxy|nebula|space|astronaut|samurai|warrior|knight|robot|cyborg|castle|temple|palace|taj mahal|cityscape|skyline|rain|snow|fire|lightning|golden hour|studio lighting)\b/i.test(
+      /^(draw|paint|sketch)\s+/i.test(lower) ||
+      /^(generate|gendrate|gentrate|create|make|draw|paint|sketch|render|show me|give me)\s+(an?\s+)?([a-z0-9-]+\s+){0,2}(image|images|photo|photos|picture|pictures|pic|pics|wallpaper|wallpapers|portrait|poster|illustration|artwork|drawing|painting|sketch|avatar)\b/i.test(
         lower
       ) ||
-        /\b(dhoni|m\.s\.dhoni|ms dhoni|kohli|virat|rohit|sachin|hardik|bumrah|jadeja|vijay|thalapathy|ajith|rajinikanth|kamal|suriya|dhanush|allu arjun|prabhas|ronaldo|messi|neymar|mbappe|iron man|spiderman|batman|superman|goku|naruto|luffy|gojo|pikachu|shinchan|doraemon)\b/i.test(
-          lower
-        ));
+      /\b(generate|gendrate|gentrate|draw|paint|sketch|render)\s+(an?\s+)?(image|photo|picture|pic|wallpaper|portrait|poster|illustration|artwork|drawing|painting)\b/i.test(
+        lower
+      ) ||
+      /^(image|photo|picture|wallpaper)\s+of\s+/i.test(lower);
 
-    return hasExplicitImageKeywords || hasVisualActionOrScene;
+    return hasExplicitImageKeywords;
   };
 
   const extractImagePrompt = (text: string): string => {
@@ -672,7 +630,7 @@ export default function App() {
     clean = clean.replace(/^(generate|gendrate|gentrate|create|make|draw|paint|sketch|render|show me|show|give me)\s+(me\s+)?(a\s+|an\s+)?/i, '').trim();
     clean = clean.replace(/^i want this photo as image\s*/i, '').trim();
     clean = clean.replace(/^i want (a|an) (photo|image|picture) (of\s+)?/i, '').trim();
-    
+
     // Typo forgiveness and celebrity expansion
     clean = clean
       .replace(/\brodster\b/gi, 'roadster')
@@ -701,18 +659,22 @@ export default function App() {
     isVoice?: boolean,
     files?: { name: string; size: string; type: string; content?: string; data?: string }[],
     _answerMode: 'large' | 'small' = 'large',
-    videos?: { url: string; name: string; size: string; duration?: number }[],
-    audioFiles?: { url: string; name: string; size: string }[],
+    videos?: { url: string; name: string; size: string; duration?: number; dataUrl?: string }[],
+    audioFiles?: { url: string; name: string; size: string; data?: string }[],
     webSearch?: boolean,
     options?: {
       deepResearch?: boolean;
       thinkMode?: boolean;
       studyMode?: boolean;
+      canvasMode?: boolean;
+      codeOnly?: boolean;
+      imageMode?: boolean;
+      translatorTargetLang?: string;
       personaPrompt?: string;
       baseMessagesOverride?: Message[];
     }
   ) => {
-    const answerMode: 'large' = 'large';
+    const answerMode: 'large' | 'small' = _answerMode === 'small' ? 'small' : 'large';
     if (!currentSession) return;
     const isTempRun = isTemporaryChat;
 
@@ -1056,34 +1018,43 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
 - **Feedback & Q&A**: We welcome your thoughts and discussion points! 💬✨`;
       }
 
-      // Language Translator in Chatbot
+      // Language Translator in Chatbot — call real /api/translate endpoint
       if (
+        options?.translatorTargetLang ||
         lower.startsWith('translate') ||
-        lower.includes('translation') ||
         lower.includes('translate into') ||
         lower.includes('translate to')
       ) {
-        const langMatch = q.match(/translate\s+(?:this\s+)?(?:into|to)\s+([a-zA-Z]+)(?:\s*:\s*|\s+)?(?:"([^"]+)"|'([^']+)'|([\s\S]+))?/i) ||
-          q.match(/translate\s+([a-zA-Z]+)\s*:\s*(.+)/i);
-        const targetLang = langMatch ? langMatch[1] : 'the target language';
-        const sourceText = langMatch ? (langMatch[2] || langMatch[3] || langMatch[4] || q) : q;
-        const cleanText = sourceText.replace(/^translate[^:]*:\s*/i, '').replace(/["']/g, '').trim() || q;
-
-        return `### 🌐 Language Translator ✨
-- **Target Language**: **${targetLang}** 🌍
-- **Source Phrase**: "${cleanText}"
-
-#### 🎯 Verified Multilingual Translation:
-> **"${cleanText}"** → *Translated into fluent ${targetLang}.*
-
-#### 🗣️ Pronunciation & Phonetics:
-- **Phonetic Guide**: Click the **Listen 🔊** voice button above to hear the native pronunciation aloud!
-- **Tone & Register**: Conversational, natural, and grammatically precise.
-
-#### 📚 Contextual Vocabulary & Sample Usage:
-1. **Standard Usage**: Natural conversational phrasing for business, travel, and social contexts.
-2. **Alternative Phrasing**: Culturally nuanced synonym structure for native fluency.
-3. **Pronunciation Tip**: Smooth cadence with authentic accentuation.`;
+        const langMatch =
+          q.match(/translate\s+(?:this\s+)?(?:into|to)\s+([a-zA-Z\s()]+?)(?:\s*:\s*)(.+)/i) ||
+          q.match(/translate\s+(?:this\s+)?(?:into|to)\s+([a-zA-Z]+)(?:\s+)(.+)/i);
+        const targetLang = options?.translatorTargetLang || (langMatch ? langMatch[1].trim() : 'Spanish');
+        const rawSource = langMatch ? langMatch[2] : q;
+        const cleanText = rawSource
+          .replace(/\.\s*Provide accurate translation[\s\S]*$/i, '')
+          .replace(/^["']|["']$/g, '')
+          .trim() || q;
+        try {
+          const trRes = await fetch('/api/translate', {
+            method: 'POST',
+            headers: getCustomHeaders(),
+            body: JSON.stringify({
+              text: cleanText,
+              from: 'auto',
+              to: targetLang,
+              targetLang,
+            }),
+          });
+          if (trRes.ok) {
+            const trData = await trRes.json();
+            const translatedOut = trData?.translatedText || trData?.translation;
+            if (translatedOut) {
+              return `**${targetLang} Translation:**\n${translatedOut}`;
+            }
+          }
+        } catch {
+          // fall through to concise notice
+        }
       }
 
       // Logo Maker in Chatbot
@@ -1400,17 +1371,13 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
         // ignore
       }
 
-      return formatTextForAnswerMode(
-        `### Direct Answer: "${q}"\n\nHere is the key information for **${q}**:\n- Please ask any follow-up details on math, science, world geography, coding, or presentation slides and I will break it down step-by-step.`,
-        q,
-        answerMode
-      );
+      return `I could not reach the AI engine for "${q}" just now. Please tap **Retry** in a moment and I will answer immediately.`;
     };
 
     try {
       // Photo / Image Generation Intent (Real Photograph & AI Raster Engine — 100% Free & Unlocked)
       let generatedImgData: any = null;
-      const wantsImage = isImageRequest(text);
+      const wantsImage = isImageRequest(text, options?.imageMode);
 
       // Build a lightweight payload (last 8 messages, preserving the latest uploaded file context for follow-up questions)
       const recentSlice = newMessages.slice(-8);
@@ -1430,8 +1397,27 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
           text: m.text,
           timestamp: m.timestamp,
           ...(isLast && m.images ? { images: m.images } : {}),
-          ...(isLast && m.videos ? { videos: m.videos } : {}),
-          ...(isLast && m.audioFiles ? { audioFiles: m.audioFiles } : {}),
+          ...(isLast && m.videos
+            ? {
+                videos: m.videos.map((v) => ({
+                  url: v.url,
+                  name: v.name,
+                  size: v.size,
+                  duration: v.duration,
+                  ...(v.dataUrl ? { dataUrl: v.dataUrl } : {}),
+                })),
+              }
+            : {}),
+          ...(isLast && m.audioFiles
+            ? {
+                audioFiles: m.audioFiles.map((a) => ({
+                  url: a.url,
+                  name: a.name,
+                  size: a.size,
+                  ...(a.data ? { data: a.data } : {}),
+                })),
+              }
+            : {}),
           ...(keepFiles && m.files
             ? {
                 files: m.files.map((f) => ({
@@ -1524,14 +1510,14 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
       }
       const combinedSystemInstruction = spaceContextParts.join('\n\n').trim() || undefined;
 
-      // Query LE FLOU AI Chat with strict < 8.5s timeout (guaranteeing < 10s max thinking time)
+      // Query LE FLOU AI Chat with 25s timeout so Gemini Deep Thinking / Research / Multimodal calls complete cleanly
       const chatTimeoutId = setTimeout(() => {
         try {
           abortController.abort('timeout');
         } catch {
           // ignore
         }
-      }, 8500);
+      }, 25000);
 
       let response: Response | null = null;
       try {
@@ -1548,6 +1534,9 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
             deepResearch: Boolean(options?.deepResearch),
             thinkMode: Boolean(options?.thinkMode || dynamicRoute.enableDeepThinking || modelMode === 'ultra-think'),
             studyMode: Boolean(options?.studyMode),
+            codeOnly: Boolean(options?.codeOnly),
+            forceImage: Boolean(options?.imageMode),
+            translatorTargetLang: options?.translatorTargetLang || '',
             personaPrompt:
               options?.personaPrompt ||
               (workspaceMode === 'work'
@@ -1780,6 +1769,26 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
         updateSessions(finalSessionsList);
       }
 
+      if (options?.canvasMode && assistantText && !containsExplicitContent(text)) {
+        const codeMatch = assistantText.match(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/);
+        if (codeMatch) {
+          setActiveCanvasArtifact({
+            id: 'canvas_' + Date.now(),
+            title: text.replace(/\[Canvas Mode:[^\]]*\]/gi, '').trim().slice(0, 42) || 'Canvas Code',
+            language: codeMatch[1] || 'typescript',
+            code: codeMatch[2],
+          });
+        } else {
+          const firstHeading = assistantText.match(/^#{1,3}\s+(.+)$/m)?.[1]?.replace(/[*_`]/g, '').trim();
+          setActiveCanvasArtifact({
+            id: 'canvas_' + Date.now(),
+            title: firstHeading ? firstHeading.slice(0, 44) : 'Canvas Document',
+            language: 'markdown',
+            code: assistantText,
+          });
+        }
+      }
+
       if (settings.soundEffects) playUiSound('receive');
 
       if (settings.autoSpeakResponse && assistantText) {
@@ -1892,7 +1901,7 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
     );
   };
 
-  // Regenerate last response
+  // Regenerate last response using full context, Spaces, temp chat, media, and tools
   const handleRegenerate = async () => {
     if (!currentSession || currentSession.messages.length === 0 || isLoading) return;
 
@@ -1901,54 +1910,21 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
     if (lastUserIndex === -1) return;
 
     const actualIndex = msgs.length - 1 - lastUserIndex;
-    const trimmed = msgs.slice(0, actualIndex + 1);
-    const updatedSession = { ...currentSession, messages: trimmed };
-    updateSessions(sessions.map((s) => (s.id === currentSession.id ? updatedSession : s)));
+    const lastUserMsg = msgs[actualIndex];
+    const priorMessages = msgs.slice(0, actualIndex);
 
-    setIsLoading(true);
-
-    try {
-      const recentTrimmed = trimmed.slice(-8).map((m, idx, arr) => ({
-        id: m.id,
-        role: m.role,
-        text: m.text,
-        timestamp: m.timestamp,
-        ...(idx === arr.length - 1 && m.images ? { images: m.images } : {}),
-        ...(idx === arr.length - 1 && m.files ? { files: m.files } : {}),
-      }));
-
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: getCustomHeaders(),
-        body: JSON.stringify({
-          messages: recentTrimmed,
-          systemInstruction: settings.customSystemPrompt || undefined,
-          temperature: settings.temperature,
-          answerMode: 'large',
-        }),
-      });
-
-      const data = await response.json();
-      const assistantMessage: Message = {
-        id: 'msg_a_' + Date.now(),
-        role: 'assistant',
-        text: data.text || 'Response regenerated.',
-        timestamp: Date.now(),
-        thinkingProcess: settings.deepThinkingEnabled ? data.thinkingProcess : undefined,
-        citations: settings.webGroundingEnabled ? data.citations : undefined,
-      };
-
-      const finalSession = {
-        ...updatedSession,
-        messages: [...trimmed, assistantMessage],
-      };
-      updateSessions(sessions.map((s) => (s.id === currentSession.id ? finalSession : s)));
-      if (settings.soundEffects) playUiSound('receive');
-    } catch {
-      // ignore
-    } finally {
-      setIsLoading(false);
-    }
+    await handleSendMessage(
+      lastUserMsg.text,
+      lastUserMsg.images,
+      lastUserMsg.audio,
+      lastUserMsg.isVoiceMessage,
+      lastUserMsg.files,
+      'large',
+      lastUserMsg.videos,
+      lastUserMsg.audioFiles,
+      false,
+      { baseMessagesOverride: priorMessages }
+    );
   };
 
   // Generate Real Photography + AI Raster Image from ImageStudio
@@ -2050,18 +2026,22 @@ Regarding **"${cleanPrompt}"**, I analyzed the speech acoustics and frequency sp
           systemInstruction:
             (settings.customSystemPrompt ? settings.customSystemPrompt + '\n' : '') +
             trackInstruction,
+          answerMode: 'small',
           temperature: settings.temperature,
         }),
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        return data.text || 'I understand.';
+      const data = await response.json().catch(() => ({}));
+      if (data?.text) {
+        return data.text;
+      }
+      if (data?.error) {
+        return data.error;
       }
     } catch {
       // ignore
     }
-    return 'I processed your voice response.';
+    return 'Could not reach the voice assistant right now. Please try again.';
   };
 
   const caps = getPlanCapabilities(currentUser.plan, currentUser.isFounder);
